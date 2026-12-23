@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
@@ -16,6 +17,9 @@ from .steamid import account_id_to_steamid64, parse_target
 log = logging.getLogger(__name__)
 API_BASE = "https://api.steampowered.com"
 BATCH = 100
+
+
+LOOK_SLOTS = ("profile_background", "mini_profile_background", "avatar_frame", "animated_avatar", "profile_modifier")
 
 
 class SteamError(RuntimeError):
@@ -101,7 +105,7 @@ class SteamClient:
                 if body is None:
                     raise InvalidKey("Steam 不接受这个 API Key，请检查是否填对")
                 raise PrivateData(f"{method}: 数据未公开")
-            if code == 400 and method == "GetPlayerAchievements":
+            if code == 400 and method in ("GetPlayerAchievements", "GetUserStatsForGame"):
                 raise NoStats(f"{method}: 没有成就")
             if (code >= 500 or code == 200) and not last:
                 await self._sleep(wait)
@@ -173,6 +177,55 @@ class SteamClient:
             if not rows or len(out) >= data["total"]:
                 return [f for f in out if f.get("result") == 1 and f.get("visibility") == 0], len(out) >= data["total"]
         return [f for f in out if f.get("result") == 1 and f.get("visibility") == 0], False
+
+    async def cs2_stats(self, steamid: str) -> dict[str, int] | None:
+        """CS2 累计战绩；没玩过或未公开时为 None。"""
+        try:
+            data = await self._call("ISteamUserStats/GetUserStatsForGame/v2", {"steamid": steamid, "appid": 730})
+        except (PrivateData, NoStats):
+            return None
+        return {s["name"]: int(s["value"]) for s in data.get("playerstats", {}).get("stats", [])} or None
+
+    async def wishlist(self, steamid: str) -> dict[int, int] | None:
+        """{appid: 加入时间}。空的和未公开的返回一样，都是 None。"""
+        try:
+            data = (await self._call("IWishlistService/GetWishlist/v1", {"steamid": steamid})).get("response", {})
+        except PrivateData:
+            return None
+        return {int(i["appid"]): int(i.get("date_added", 0)) for i in data["items"]} if data.get("items") else None
+
+    async def store_names(self, appids: Sequence[int]) -> dict[int, tuple[str, str | None]]:
+        """{appid: (名称, 图标)}；商店里查不到的不返回。"""
+        out: dict[int, tuple[str, str | None]] = {}
+        for i in range(0, len(appids), 50):
+            query = {"ids": [{"appid": a} for a in appids[i : i + 50]], "context": {"language": "schinese", "country_code": "US"},
+                     "data_request": {"include_assets": True}}
+            data = await self._call("IStoreBrowseService/GetItems/v1", {"input_json": json.dumps(query)})
+            for g in data.get("response", {}).get("store_items", []):
+                if g.get("success") == 1 and g.get("name"):
+                    out[int(g["appid"])] = (g["name"], g.get("assets", {}).get("community_icon"))
+        return out
+
+    async def look(self, steamid: str) -> dict[str, Any] | None:
+        """主页装扮：背景、头像框、主题、展示柜；读不到时为 None。"""
+        try:
+            worn = (await self._call("IPlayerService/GetProfileItemsEquipped/v1", {"steamid": steamid, "language": "schinese"})).get("response", {})
+            page = (await self._call("IPlayerService/GetProfileCustomization/v1", {"steamid": steamid})).get("response", {})
+        except PrivateData:
+            return None
+        if "profile_background" not in worn or "profile_theme" not in page:
+            return None
+        out: dict[str, Any] = {}
+        for slot in LOOK_SLOTS:
+            item = worn.get(slot) or {}
+            if item.get("communityitemid"):
+                out[slot] = {"id": item["communityitemid"], "name": item.get("item_title") or item.get("name") or "",
+                             "image": item.get("image_large") or item.get("image_small")}
+        out["theme"] = page["profile_theme"].get("theme_id")
+        out["showcases"] = [{"type": c.get("customization_type"), "slots": [
+            {k: v for k, v in s.items() if k in ("appid", "publishedfileid", "accountid", "title", "notes", "badgeid", "item_assetid")}
+            for s in c.get("slots", [])]} for c in page.get("customizations", []) if c.get("active")]
+        return out
 
     async def achievements(self, steamid: str, appid: int) -> list[dict[str, Any]] | None:
         """全部成就；游戏没有成就时为空列表，这款游戏未公开时为 None（同一账号可能只有部分游戏未公开）。"""

@@ -97,12 +97,25 @@ events += [
     (A, "level", NOW - 50 * H, {"old": 56, "new": 57}),
     (A, "profile", NOW - 52 * H, {"field": "name", "old": "林", "new": "小林"}),
 ]
+CS2 = {"kills": 25, "deaths": 19, "headshots": 11, "mvps": 4, "damage": 3100, "rounds": 41, "round_wins": 24, "matches": 2, "match_wins": 1}
+events += [
+    (A, "cs2", NOW - 0.4 * H, {"appid": 730, "unseen": False, **CS2}), (A, "cs2", NOW - 28 * H, {"appid": 730, "unseen": True, **CS2, "matches": 0}),
+    (A, "game_added", NOW - 4 * H, {"item": "252490", "appid": 252490}), (A, "game_removed", NOW - 31 * H, {"item": "570", "appid": 570}),
+    (A, "wishlist_added", NOW - 4.5 * H, {"item": "413150", "appid": 413150}), (A, "wishlist_removed", NOW - 32 * H, {"item": "570", "appid": 570}),
+    (A, "look", NOW - 7 * H, {"changes": [{"slot": "avatar_frame", "old": {"name": "黑灰细框"}, "new": {"name": "粉红猫掌"}},
+                                          {"slot": "showcases", "old": [], "new": []}, {"slot": "theme", "old": "SteamDeck", "new": "GameProfile"}]}),
+]
+con.execute("INSERT INTO cs2_log VALUES (?, ?, ?)", (A, NOW, json.dumps({**CS2, "kills": 17737, "deaths": 13363, "headshots": 8900, "mvps": 4735,
+                                                                          "matches": 959, "match_wins": 574})))
+con.execute("UPDATE profiles SET look = ? WHERE steamid = ?", (json.dumps({"profile_background": {"name": "Classroom"}, "avatar_frame": {"name": "粉红猫掌"},
+                                                                          "showcases": [{"type": 13}, {"type": 6}]}), A))
 for e in sorted(events, key=lambda e: e[2]):
     event(e[0], e[1], e[2], **e[3])
 for n in range(12):
     con.execute("INSERT INTO achievements VALUES (?, ?, ?, ?, ?, ?)", (A, list(GAMES)[n % 4], f"a{n}", f"成就 {n + 1}", "一段说明文字", int(NOW - n * D)))
 c._sync_items(A, "comment", Page([Item("1", NOW - 30 * H, {"author": "Mochi", "author_id": sid(4), "text": "周末还打吗 <3"})], True))
 c._sync_items(A, "review", Page([Item("105600", None, {"appid": 105600, "recommended": True, "text": "玩了三遍还想玩", "hours": "300"})], True))
+c._sync_items(A, "wishlist", Page([Item(str(a), NOW - a * 100, {"appid": a}) for a in (413150, 252490, 1245620)], True))
 c._sync_items(A, "group", Page([Item("1", None, {}), Item("2", None, {})], True))
 con.execute("INSERT INTO groups VALUES ('1', '周末开黑小队', 'x', NULL)")
 # 谁和谁互相认识

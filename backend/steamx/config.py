@@ -32,6 +32,9 @@ class Settings:
     target_artworks: float = 6 * HOUR
     target_guides: float = DAY
     target_reviews: float = 6 * HOUR
+    target_cs2: float = 15 * MIN
+    target_wishlist: float = HOUR
+    target_look: float = 2 * HOUR
     soft_limit: int = 80_000  # 超过后好友降频
     hard_limit: int = 95_000  # 超过后停止深度采集，只保留状态
 

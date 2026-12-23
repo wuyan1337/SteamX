@@ -30,6 +30,7 @@ class World:
         self.fail = None
         self.requests = 0
         self.files: list[str] = []  # 截图
+        self.cs2, self.wish, self.frame = None, {}, None
 
     def player(self, s, **kw):
         self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
@@ -54,6 +55,19 @@ class World:
             return httpx.Response(200, json={"response": {"player_level": 5, "player_xp": 9, "badges": []}})
         if "GroupList" in path:
             return httpx.Response(200, json={"response": {"success": True, "groups": []}})
+        if "GetUserStatsForGame" in path:
+            return httpx.Response(200, json={"playerstats": {"stats": [{"name": k, "value": v} for k, v in self.cs2.items()]}}) if self.cs2 \
+                else httpx.Response(403, json={})
+        if "GetWishlist" in path:
+            return httpx.Response(200, json={"response": {"items": [{"appid": a, "date_added": t} for a, t in self.wish.items()]} if self.wish else {}})
+        if "GetItems" in path and "Browse" in path:
+            ids = [x["appid"] for x in json.loads(q["input_json"])["ids"]]
+            return httpx.Response(200, json={"response": {"store_items": [{"appid": a, "success": 1, "name": f"S{a}", "assets": {}} for a in ids]}})
+        if "ItemsEquipped" in path:
+            frame = {"communityitemid": self.frame, "item_title": self.frame, "image_large": "items/1/x.png"} if self.frame else {}
+            return httpx.Response(200, json={"response": {"profile_background": {}, "avatar_frame": frame}})
+        if "ProfileCustomization" in path:
+            return httpx.Response(200, json={"response": {"profile_theme": {"theme_id": "T"}}})
         if "GetUserFiles" in path:
             rows = self.files if q["filetype"] == "4" and self.players[q["steamid"]]["communityvisibilitystate"] == 3 else []
             size, page = int(q["numperpage"]), int(q["page"])
@@ -130,6 +144,63 @@ def test_screenshots(world):
     world.files = ["new", *world.files[1:]]
     go(c, world, 3600)
     assert [k for k in kinds(c) if "shot" in k] == ["screenshot_added", "screenshot_removed"]
+
+
+def test_library_additions_and_removals(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {i: 0 for i in range(1, 41)}
+    go(c, world, 1200)
+    assert kinds(c) == []  # 原有的游戏只作基线
+    world.games[A] = {**world.games[A], 99: 0}
+    go(c, world, 1200)
+    assert kinds(c) == ["game_added"]
+    world.games[A] = {99: 0}  # 一下子少了四十个：多半没返回全
+    go(c, world, 3600)
+    assert kinds(c) == ["game_added"]
+    world.games[A] = {i: 0 for i in range(1, 41)}
+    go(c, world, 1800)
+    assert kinds(c) == ["game_added", "game_removed"]
+
+
+def test_cs2_gains(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    world.cs2 = {"total_kills": 100, "total_deaths": 90, "total_matches_played": 5}
+    go(c, world, 7 * 3600)
+    assert kinds(c) == []
+    world.cs2 = {"total_kills": 120, "total_deaths": 95, "total_matches_played": 6}
+    go(c, world, 1000)
+    world.cs2 = {"total_kills": 125, "total_deaths": 99, "total_matches_played": 7}
+    go(c, world, 1000)  # 同一阵合成一条
+    data = [json.loads(r[0]) for r in c.con.execute("SELECT data FROM events WHERE kind = 'cs2'")]
+    assert len(data) == 1 and (data[0]["kills"], data[0]["deaths"], data[0]["matches"], data[0]["unseen"]) == (25, 9, 2, True)
+    world.cs2 = None  # 转为未公开
+    go(c, world, 7200)
+    world.cs2 = {"total_kills": 1, "total_deaths": 1, "total_matches_played": 1}  # 累计值倒退只作基线
+    go(c, world, 7200)
+    assert kinds(c) == ["cs2"]
+
+
+def test_wishlist_and_look(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.wish, world.frame = {10: 500, 20: 600}, "f1"
+    go(c, world, 60)
+    assert kinds(c) == [] and [e for e in past(c) if e[0] == "wishlist_added"] == [("wishlist_added", 500), ("wishlist_added", 600)]
+    assert c.con.execute("SELECT name FROM games WHERE appid = 10").fetchone()[0] == "S10"
+    saved, world.wish = world.wish, {}  # 空列表分不清是清空还是未公开
+    go(c, world, 3 * 3600)
+    assert kinds(c) == []
+    world.wish, world.frame = {10: saved[10]}, "f2"
+    go(c, world, 4 * 3600)
+    assert sorted(kinds(c)) == ["look", "wishlist_removed"]
+    change = json.loads(c.con.execute("SELECT data FROM events WHERE kind = 'look'").fetchone()[0])["changes"]
+    assert [(x["slot"], x["old"]["name"], x["new"]["name"]) for x in change] == [("avatar_frame", "f1", "f2")]
 
 
 def test_presence_merges_and_records_game(world):

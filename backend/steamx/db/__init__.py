@@ -145,6 +145,13 @@ MIGRATIONS = [
         WHERE since > 0 AND removed_at IS NULL AND steamid IN (SELECT steamid FROM profiles WHERE role = 'target')
           AND NOT EXISTS (SELECT 1 FROM events v WHERE v.steamid = e.steamid AND v.kind = 'friend_added' AND json_extract(v.data, '$.friend') = e.friend);
     """,
+    """
+    ALTER TABLE profiles ADD COLUMN look TEXT;
+    CREATE TABLE cs2_log (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, at REAL NOT NULL, stats TEXT NOT NULL,
+        PRIMARY KEY (steamid, at)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 

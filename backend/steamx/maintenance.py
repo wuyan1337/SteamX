@@ -63,5 +63,6 @@ def prune(con: sqlite3.Connection, now: float, days: int) -> None:
         con.execute(
             """DELETE FROM playtime_log WHERE at < ?1 AND at < (SELECT MAX(at) FROM playtime_log x
                  WHERE x.steamid = playtime_log.steamid AND x.appid = playtime_log.appid AND x.at < ?1)""", (old,))
+        con.execute("DELETE FROM cs2_log WHERE at < ?1 AND at < (SELECT MAX(at) FROM cs2_log x WHERE x.steamid = cs2_log.steamid)", (old,))
         con.execute("DELETE FROM library_checks WHERE at < ?", (old,))
         con.execute("DELETE FROM api_usage WHERE day < date(?, 'unixepoch')", (now - 30 * DAY,))

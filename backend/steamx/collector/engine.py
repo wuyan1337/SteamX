@@ -25,10 +25,15 @@ from ..steam.community import CommunityBlocked, CommunityClient, CommunityError,
 log = logging.getLogger(__name__)
 SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
 FRIEND_JOBS = ("library", "friends", "bans")
-API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups", "screenshots", "artworks", "guides")
+API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups", "screenshots", "artworks", "guides", "cs2", "wishlist", "look")
 COMMUNITY_JOBS = ("details", "comments", "reviews", "group_names", "aliases")
 BAN_FIELDS = ("CommunityBanned", "VACBanned", "NumberOfVACBans", "NumberOfGameBans", "EconomyBan")
 
+# CS2 战绩里要看增量的累计值：Steam 的字段名 → 动态里的名字
+CS2_COUNTERS = {
+    "total_kills": "kills", "total_deaths": "deaths", "total_kills_headshot": "headshots", "total_mvps": "mvps", "total_damage_done": "damage",
+    "total_rounds_played": "rounds", "total_wins": "round_wins", "total_matches_played": "matches", "total_matches_won": "match_wins",
+}
 ACH_PRIVATE = -1  # achievement_checks.total：这款游戏的成就未公开
 
 
@@ -283,10 +288,80 @@ class Collector:
                     self._playtime(steamid, appid, now, minutes, played)
                 if prev is not None and minutes > prev["minutes"]:
                     grew = True
+            if profile["role"] == "target" and games:
+                self._sync_library(steamid, [int(g["appid"]) for g in games])
             self.con.execute("INSERT OR IGNORE INTO library_checks VALUES (?, ?)", (steamid, now))
             if grew:
                 self.con.execute("UPDATE profiles SET last_seen_active = ? WHERE steamid = ?", (now, steamid))
                 self._record_hidden(steamid)
+
+    def _sync_library(self, steamid: str, appids: list[int]) -> None:
+        """入库和消失。一次少掉一大批多半是接口没返回全，不判断消失。"""
+        old = {r[0] for r in self.con.execute(
+            "SELECT item_id FROM items WHERE steamid = ? AND kind = 'game' AND removed_at IS NULL", (steamid,))}
+        lost = len(old - {str(a) for a in appids})
+        self._sync_items(steamid, "game", Page([Item(str(a), None, {"appid": a}) for a in appids], lost <= max(5, len(old) // 5)))
+
+    async def _cs2(self, profile: sqlite3.Row) -> None:
+        steamid = profile["steamid"]
+        played = self.con.execute("SELECT 1 FROM playtime_log WHERE steamid = ? AND appid = 730 AND minutes > 0", (steamid,)).fetchone()
+        if not played:
+            return
+        raw = await self.client.cs2_stats(steamid)
+        if raw is None or "total_kills" not in raw:
+            return
+        new, now = {name: raw.get(key, 0) for key, name in CS2_COUNTERS.items()}, self.clock()
+        with transaction(self.con):
+            if not self._exists(steamid):
+                return
+            prev = self.con.execute("SELECT at, stats FROM cs2_log WHERE steamid = ? ORDER BY at DESC LIMIT 1", (steamid,)).fetchone()
+            old = json.loads(prev["stats"]) if prev else None
+            if old == new:
+                return
+            self.con.execute("INSERT OR REPLACE INTO cs2_log VALUES (?, ?, ?)", (steamid, now, json.dumps(new)))
+            if old is None or any(new[k] < old.get(k, 0) for k in new):
+                return  # 首次读取，或累计值倒退（Steam 重置），只作基线
+            gain = {k: new[k] - old.get(k, 0) for k in new}
+            last = self.con.execute(
+                "SELECT id, at, data FROM events WHERE steamid = ? AND kind = 'cs2' ORDER BY id DESC LIMIT 1", (steamid,)).fetchone()
+            if last and now - last["at"] <= 3600:  # 同一阵游玩合成一条
+                data = json.loads(last["data"])
+                data |= {k: data.get(k, 0) + v for k, v in gain.items()}
+                self.con.execute("UPDATE events SET at = ?, data = ? WHERE id = ?", (now, json.dumps(data), last["id"]))
+                return
+            # 期间没看到在玩：可能是隐身。太久没检查就不判断
+            checked = self.con.execute("SELECT MAX(at) FROM library_checks WHERE steamid = ? AND at < ?", (steamid, now)).fetchone()[0] or 0
+            seen = self.con.execute(
+                "SELECT 1 FROM presence_spans WHERE steamid = ? AND game_id = '730' AND ended_at >= ?", (steamid, now - 6 * 3600)).fetchone()
+            self._event(steamid, "cs2", appid=730, unseen=not seen and now - checked < 3600 and profile["added_at"] < now - 6 * 3600, **gain)
+
+    async def _wishlist(self, profile: sqlite3.Row) -> None:
+        steamid = profile["steamid"]
+        wanted = await self.client.wishlist(steamid)
+        if wanted is None:
+            return
+        have = {r[0] for r in self.con.execute("SELECT appid FROM games")}
+        names = await self.client.store_names([a for a in wanted if a not in have])
+        with transaction(self.con):
+            if not self._exists(steamid):
+                return
+            self.con.executemany("INSERT OR IGNORE INTO games (appid, name, icon) VALUES (?, ?, ?)", [(a, n, i) for a, (n, i) in names.items()])
+            self._sync_items(steamid, "wishlist", Page([Item(str(a), at or None, {"appid": a}) for a, at in wanted.items()], True))
+
+    async def _look(self, profile: sqlite3.Row) -> None:
+        steamid = profile["steamid"]
+        if profile["visibility"] != 3:
+            return
+        new = await self.client.look(steamid)
+        if new is None:
+            return
+        with transaction(self.con):
+            old = json.loads(profile["look"]) if profile["look"] else None
+            if old is not None and self._exists(steamid):
+                changes = [{"slot": k, "old": old.get(k), "new": new.get(k)} for k in new.keys() | old.keys() if old.get(k) != new.get(k)]
+                if changes:
+                    self._event(steamid, "look", changes=sorted(changes, key=lambda c: c["slot"]))
+            self.con.execute("UPDATE profiles SET look = ? WHERE steamid = ?", (json.dumps(new, ensure_ascii=False), steamid))
 
     def _record_hidden(self, steamid: str) -> None:
         """时长在显示离线时增长：写入动态；同一段继续增长时更新原来那条。"""

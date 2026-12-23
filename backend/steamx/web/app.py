@@ -201,6 +201,8 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         p["bans"] = json.loads(p["bans"]) if p["bans"] else None
         now = time.time()  # 图表配色跟着游戏走：最近 90 天玩得最多的 7 个，按编号固定
         p["palette"] = sorted(g["appid"] for g in play_stats(con, steamid, now, 90, ZoneInfo("UTC"))["games"][:7])
+        p["cs2"] = bool(con.execute("SELECT 1 FROM cs2_log WHERE steamid = ? LIMIT 1", (steamid,)).fetchone())
+        p["look"] = json.loads(p["look"]) if p["look"] else None
         p["tags"] = json.loads(p["tags"])
         p["aliases"] = json.loads(p["aliases"]) if p["aliases"] else []
         p["friends"] = con.execute("SELECT COUNT(*) FROM friend_edges WHERE steamid = ? AND removed_at IS NULL", (steamid,)).fetchone()[0]
@@ -244,6 +246,14 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         return {"total": con.execute("SELECT COUNT(*) FROM achievements WHERE steamid = ?", (steamid,)).fetchone()[0],
                 "items": [dict(r) for r in rows]}
 
+    @app.get("/api/profiles/{steamid}/cs2")
+    async def cs2(steamid: str) -> dict[str, Any]:
+        profile_or_404(steamid)
+        row = con.execute("SELECT at, stats FROM cs2_log WHERE steamid = ? ORDER BY at DESC LIMIT 1", (steamid,)).fetchone()
+        recent = con.execute("SELECT id, at, data FROM events WHERE steamid = ? AND kind = 'cs2' ORDER BY at DESC LIMIT 100", (steamid,))
+        return {"at": row["at"] if row else None, "total": json.loads(row["stats"]) if row else None,
+                "recent": [{"id": r["id"], "at": r["at"], **json.loads(r["data"])} for r in recent]}
+
     @app.get("/api/profiles/{steamid}/items")
     async def items(steamid: str) -> list[dict[str, Any]]:
         profile_or_404(steamid)
@@ -251,12 +261,12 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         for r in con.execute(
             """SELECT i.*, g.name AS group_name, g.url AS group_url, g.avatar AS group_avatar FROM items i
                LEFT JOIN groups g ON i.kind = 'group' AND g.gid = i.item_id
-               WHERE i.steamid = ? AND i.kind <> 'badge' ORDER BY COALESCE(i.at, i.first_seen) DESC, i.item_id DESC""", (steamid,)):
+               WHERE i.steamid = ? AND i.kind NOT IN ('badge', 'game') ORDER BY COALESCE(i.at, i.first_seen) DESC, i.item_id DESC""", (steamid,)):
             data = json.loads(r["data"])
             if r["kind"] == "group":
                 data = {"name": r["group_name"], "url": r["group_url"], "avatar": r["group_avatar"]}
-            elif data.get("appid") and (g := con.execute("SELECT name FROM games WHERE appid = ?", (data["appid"],)).fetchone()):
-                data["game"] = g["name"]
+            elif data.get("appid") and (g := con.execute("SELECT name, icon FROM games WHERE appid = ?", (data["appid"],)).fetchone()):
+                data |= {"game": g["name"], "icon": g["icon"]}
             out.append({"kind": r["kind"], "id": r["item_id"], "at": r["at"], "first_seen": r["first_seen"],
                         "removed_at": r["removed_at"], "data": data})
         return out

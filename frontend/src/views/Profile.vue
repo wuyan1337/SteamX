@@ -5,9 +5,11 @@
     import { useRouter } from 'vue-router';
     import Feed from '@/components/Feed.vue';
     import Achievements from '@/components/Achievements.vue';
+    import Cs2 from '@/components/Cs2.vue';
     import ExternalInfo from '@/components/ExternalInfo.vue';
     import GameIcon from '@/components/GameIcon.vue';
     import LoadState from '@/components/LoadState.vue';
+    import Look from '@/components/Look.vue';
     import NoteEditor from '@/components/NoteEditor.vue';
     import Person from '@/components/Person.vue';
     import SectionTitle from '@/components/SectionTitle.vue';
@@ -37,7 +39,7 @@
     const tabs = computed(() => [
         { value: 'events', label: t('动态') }, { value: 'timeline', label: t('时间线') }, { value: 'games', label: t('游戏') },
         { value: 'partners', label: t('和谁玩') }, ...(isTarget.value ? [] : [{ value: 'friends', label: t('好友') }]),
-        ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, { value: 'items', label: t('社区') }] : []),
+        ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }] : []), { value: 'items', label: t('社区') }] : []),
         { value: 'external', label: t('外部信息') }
     ].map((x) => ({ ...x, label: t(x.label) })));
 
@@ -64,6 +66,7 @@
     const clueCount = computed(() => (lists.value.partners ?? []).filter((p) => p.tier === 'clue').length);
     const items = (kind) => (lists.value.items ?? []).filter((i) => i.kind === kind);
 
+    const wishes = computed(() => items('wishlist').filter((w) => !w.removed_at));
     const named = computed(() => items('group').filter((g) => g.data.name));
     const none = (kind, text) => {
         if (profile.value.synced[kind]) return text;
@@ -195,6 +198,7 @@
                 </table>
             </template>
             <template #achievements><Achievements :steamid="id" /></template>
+            <template #cs2><Cs2 :steamid="id" /></template>
             <template #items>
                 <LoadState v-if="!lists.items" :error="failed.items" @retry="loadList('items')" />
                 <div v-else class="mt-3 space-y-8">
@@ -207,6 +211,19 @@
                                 <p class="break-words whitespace-pre-line">{{ c.data.text }}</p>
                             </li>
                         </ul>
+                    </section>
+                    <section>
+                        <SectionTitle :href="`https://store.steampowered.com/wishlist/profiles/${id}/`">{{ t('愿望单') }} {{ wishes.length || '' }}</SectionTitle>
+                        <p v-if="!wishes.length" class="text-muted-foreground">{{ t('愿望单是空的，或者没有公开。') }}</p>
+                        <ul class="grid gap-x-6 sm:grid-cols-2">
+                            <li v-for="w in wishes" :key="w.id" class="flex items-center gap-3 border-b py-2">
+                                <GameIcon :appid="w.data.appid" :icon="w.data.icon" :name="w.data.game" /><span class="min-w-0 flex-1 break-words">{{ w.data.game ?? w.data.appid }}</span><span class="text-muted-foreground">{{ w.at ? day(w.at) : '' }}</span>
+                            </li>
+                        </ul>
+                    </section>
+                    <section v-if="profile.look">
+                        <SectionTitle :href="`https://steamcommunity.com/profiles/${id}`">{{ t('主页装扮') }}</SectionTitle>
+                        <Look :look="profile.look" />
                     </section>
                     <section>
                         <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/screenshots/`">{{ t('截图') }} {{ profile.synced.screenshot ? items('screenshot').length : '' }}</SectionTitle>
