@@ -77,12 +77,13 @@ def test_backup_prune_and_export(web, world, tmp_path):  # noqa: F811
     day = 86400.0
     con.executemany("INSERT INTO playtime_log VALUES (?, 730, ?, ?, NULL)", [(A, day, 1), (A, 2 * day, 2), (A, 500 * day, 3)])
     con.executemany("INSERT INTO events (steamid, kind, at, data) VALUES (?, 'online', ?, '{}')", [(A, day), (A, 500 * day)])
+    con.execute("INSERT INTO events (steamid, kind, at, data) VALUES (?, 'achievement', ?, '{\"past\": true}')", (A, day))
     dest = maintenance.backup(path)
     assert dest.stat().st_mode & 0o777 == 0o600
-    assert sqlite3.connect(dest).execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
+    assert sqlite3.connect(dest).execute("SELECT COUNT(*) FROM events").fetchone()[0] == 3
     maintenance.prune(con, 501 * day, 365)
     assert [r[0] for r in con.execute("SELECT minutes FROM playtime_log ORDER BY at")] == [2, 3]
-    assert con.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
+    assert [r[0] for r in con.execute("SELECT kind FROM events ORDER BY id")] == ["online", "achievement"]  # 补录的旧成就保留
     maintenance.snapshot(path, tmp_path / "out.sqlite3", strip_login=True)
     assert b"secret" not in (tmp_path / "out.sqlite3").read_bytes()
     assert web.put("/api/data", json={"retention_days": 90}, headers=H).status_code == 200

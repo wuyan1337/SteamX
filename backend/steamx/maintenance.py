@@ -58,7 +58,8 @@ def prune(con: sqlite3.Connection, now: float, days: int) -> None:
     old = now - days * DAY
     with transaction(con):
         con.execute("DELETE FROM presence_spans WHERE ended_at < ? AND NOT is_open", (old,))
-        con.execute("DELETE FROM events WHERE at < ?", (old,))
+        # past 是 Steam 给出真实日期的旧内容（成就、徽章等），不是程序记录的明细，不清
+        con.execute("DELETE FROM events WHERE at < ? AND json_extract(data, '$.past') IS NULL", (old,))
         con.execute(
             """DELETE FROM playtime_log WHERE at < ?1 AND at < (SELECT MAX(at) FROM playtime_log x
                  WHERE x.steamid = playtime_log.steamid AND x.appid = playtime_log.appid AND x.at < ?1)""", (old,))

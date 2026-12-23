@@ -129,6 +129,22 @@ MIGRATIONS = [
     INSERT OR IGNORE INTO item_syncs SELECT steamid, 'friend', added_at FROM profiles WHERE role = 'target' AND friends_public = 1;
     """,
     "DROP TABLE circle_members; DROP TABLE circles;",
+    """
+    -- 每日清理曾误删一年前的旧成就和徽章动态，从原始数据补回
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, 'achievement', unlocked_at, json_object('appid', appid, 'name', name, 'description', description,
+          'unlocked_at', unlocked_at, 'past', json('true')) FROM achievements a
+        WHERE unlocked_at > 0 AND NOT EXISTS (SELECT 1 FROM events v WHERE v.steamid = a.steamid AND v.kind = 'achievement'
+          AND json_extract(v.data, '$.appid') = a.appid AND json_extract(v.data, '$.name') = a.name);
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, kind || '_added', at, json_set(data, '$.item', item_id, '$.past', json('true')) FROM items i
+        WHERE at > 0 AND removed_at IS NULL AND kind IN ('badge', 'comment', 'screenshot', 'artwork', 'guide') AND NOT EXISTS (SELECT 1 FROM events v
+          WHERE v.steamid = i.steamid AND v.kind = i.kind || '_added' AND json_extract(v.data, '$.item') = i.item_id);
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, 'friend_added', since, json_object('friend', friend, 'since', since, 'past', json('true')) FROM friend_edges e
+        WHERE since > 0 AND removed_at IS NULL AND steamid IN (SELECT steamid FROM profiles WHERE role = 'target')
+          AND NOT EXISTS (SELECT 1 FROM events v WHERE v.steamid = e.steamid AND v.kind = 'friend_added' AND json_extract(v.data, '$.friend') = e.friend);
+    """,
 ]
 
 
