@@ -14,7 +14,7 @@ from ..config import write_secret
 
 COOKIE = "steamx_session"
 TTL = 30 * 86400
-MAX_FAILS, WINDOW = 8, 900
+MAX_FAILS, MAX_TOTAL, WINDOW = 8, 200, 900  # 每个地址、所有地址合计、多少秒内
 _hasher = PasswordHasher()
 
 
@@ -25,7 +25,7 @@ def _digest(token: str) -> str:
 class Auth:
     def __init__(self, con: sqlite3.Connection, data_dir: Path) -> None:
         self.con, self.file = con, data_dir / "initial_password.txt"
-        self.fails: list[float] = []
+        self.fails: list[tuple[float, str]] = []
         if not con.execute("SELECT 1 FROM auth").fetchone():
             self.reset()
 
@@ -43,14 +43,14 @@ class Auth:
         except VerifyMismatchError:
             return False
 
-    def login(self, password: str) -> str | None:
+    def login(self, password: str, ip: str = "") -> str | None:
         """成功返回令牌，密码错误返回 None，尝试过多抛 PermissionError。"""
         now = time.time()
-        self.fails = [t for t in self.fails if t > now - WINDOW]
-        if len(self.fails) >= MAX_FAILS:
+        self.fails = [f for f in self.fails if f[0] > now - WINDOW]
+        if len(self.fails) >= MAX_TOTAL or sum(f[1] == ip for f in self.fails) >= MAX_FAILS:
             raise PermissionError
         if not self._verify(password):
-            self.fails.append(now)
+            self.fails.append((now, ip))
             return None
         token = secrets.token_urlsafe(32)
         self.con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))

@@ -91,7 +91,9 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
     @app.post("/api/login")
     async def login(request: Request, password: Annotated[str, Body(embed=True, max_length=200)]) -> Response:
         try:
-            token = auth.login(password)
+            # 反向代理写在 X-Forwarded-For 最后的才是它看到的地址，前面的可以伪造
+            ip = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip() or (request.client.host if request.client else "")
+            token = auth.login(password, ip)
         except PermissionError:
             raise HTTPException(429, "尝试次数过多，请 15 分钟后再试") from None
         if not token:

@@ -155,3 +155,12 @@ def test_data_endpoints(web, world, monkeypatch):  # noqa: F811
     assert web.delete(f"/api/targets/{B}", headers=H).status_code == 400
     assert web.delete(f"/api/targets/{A}", headers=H).status_code == 200
     assert web.get("/api/people").json() == []
+
+
+def test_login_limit_is_per_address(web):
+    def attempt(ip, password="wrong"):
+        return web.post("/api/login", json={"password": password}, headers={"x-steamx": "1", "x-forwarded-for": ip}).status_code
+    pw = Auth(web.collector.con, web.dir).reset()
+    assert [attempt("1.1.1.1") for _ in range(9)] == [400] * 8 + [429]
+    assert attempt("9.9.9.9, 1.1.1.1", pw) == 429  # 伪造前面的地址没用
+    assert attempt("2.2.2.2", pw) == 200  # 别人输错不影响自己
