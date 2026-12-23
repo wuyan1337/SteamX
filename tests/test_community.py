@@ -13,8 +13,6 @@ from steamx.steam.community import (
     parse_aliases,
     parse_comments,
     parse_details,
-    parse_guides,
-    parse_media,
     parse_reviews,
 )
 from test_engine import A, go, kinds, make, past, world  # noqa: F401
@@ -23,11 +21,6 @@ COMMENT = """<div class="commentthread_comment responsive_body_text" id="comment
 <div class="commentthread_comment_author"><a class="hoverunderline commentthread_author_link" data-miniprofile="22202"><bdi>Bob</bdi></a>
 <div class="commentthread_comment_timestamp"></div><div class="commentthread_comment_timestamp" data-timestamp="1797834930">20 Dec</div></div>
 <div class="commentthread_comment_text" id="comment_content_{id}"> &lt;b&gt;hi&lt;/b&gt;<br>there </div></div>"""
-SHOT = """<a href="x" class="profile_media_item modalContentLink   ugc" data-appid="526870" data-publishedfileid="336">
-<div style="background-image: url('https://images.steamusercontent.com/ugc/1/2/');" class="imgWallItem  ">
-<div class="imgWallHoverDescription "><q class="ellipsis">peak</q></div></div></a>"""
-GUIDE = """<div class="workshopItemCollectionContainer"><a class="workshopItemCollection ugc" href="https://steamcommunity.com/sharedfiles/filedetails/?id=298&x=1">
-<img class="fileRating" src="5-star.png"><div class="workshopItemTitle">Pro Tips</div><div class="workshopItemShortDesc"> How to. </div></a></div>"""
 REVIEW = """<div class="review_box"><div class="vote_header"><div class="title"><a href="https://steamcommunity.com/id/x/recommended/365360/">
 Recommended</a></div><div class="hours"> 1,083.3 hrs on record (2 hrs at review time)</div></div>
 <div class="content ">The best.</div><div class="posted"> Posted 24 March, 2017. </div></div>"""
@@ -42,24 +35,12 @@ def test_comments():
         parse_comments({"success": False})
 
 
-def test_screenshots_reviews_details():
-    s = parse_media(SHOT)
-    assert s.complete and s.items[0].id == "336" and s.items[0].data == {
-        "appid": 526870, "image": "https://images.steamusercontent.com/ugc/1/2/", "title": "peak"}
-    assert parse_media("X has no screenshots available for your viewing.").items == []
-    # 只列出 54 张里的一部分时不能判断“消失”
-    assert not parse_media(SHOT + "<div>Showing 1 - 50 of 54</div>").complete
-    assert not parse_media(SHOT + '<a class="pagingPageLink" href="?p=2">2</a>').complete
-    assert parse_media(SHOT + "<div>Showing 1 - 1 of 1</div>").complete
-    g = parse_guides(GUIDE)
-    assert g.complete and g.items == [Item("298", None, {"title": "Pro Tips", "text": "How to.", "image": None})]
-    assert parse_guides('<div id="no_items">No matching files</div>').items == []
+def test_reviews_details():
     r = parse_reviews(REVIEW).items[0]
     assert r.id == "365360" and r.data == {"appid": 365360, "recommended": True, "text": "The best.", "hours": "1,083.3",
                                            "posted": "Posted 24 March, 2017."}
-    for parse in (parse_media, parse_guides, parse_reviews):  # 看不懂的页面不能当成“空”
-        with pytest.raises(CommunityError):
-            parse("<html>Sorry</html>")
+    with pytest.raises(CommunityError):  # 看不懂的页面不能当成“空”
+        parse_reviews("<html>Sorry</html>")
     assert parse_details("<profile><customURL>x</customURL><summary><![CDATA[a<br>b]]></summary></profile>") == {
         "custom_url": "x", "summary": "a\nb"}
 
@@ -104,7 +85,7 @@ def test_login_redirect_is_blocked():
         return httpx.Response(302, headers={"location": "https://steamcommunity.com/login/home"})
 
     with pytest.raises(CommunityBlocked):
-        asyncio.run(community(handler).screenshots(A))
+        asyncio.run(community(handler).reviews(A))
 
 
 def test_items_added_and_removed(world):  # noqa: F811

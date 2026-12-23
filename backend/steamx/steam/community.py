@@ -61,55 +61,6 @@ def parse_comments(payload: dict[str, Any]) -> Page:
     return Page(items, len(items) >= int(payload.get("total_count", 0)))
 
 
-def _complete(tree: HTMLParser, source: str, count: int) -> bool:
-    """只读第一页。页面写了总数就按总数判断，否则看有没有翻页链接。"""
-    total = re.search(r"Showing [\d,]+\s*-\s*[\d,]+ of ([\d,]+)", source)
-    if total:
-        return count >= int(total[1].replace(",", ""))
-    return not tree.css("a.pagebtn, a.pagelink, a.pagingPageLink")
-
-
-def _is_empty(tree: HTMLParser, source: str) -> bool:
-    """必须看到 Steam 明确说没有，否则可能只是页面变了。"""
-    return bool(tree.css_first("#no_items") or re.search(r"has no (screenshots|artwork|images|guides) available", source))
-
-
-def parse_media(source: str) -> Page:
-    """截图和作品共用的网格页。"""
-    tree, items = HTMLParser(source), []
-    for a in tree.css("a.profile_media_item[data-publishedfileid]"):
-        style = (a.css_first(".imgWallItem") or a).attributes.get("style") or ""
-        image = re.search(r"url\('(https://images\.steamusercontent\.com/[^']+)'\)", style)
-        inner = a.css_first(".imgWallItem img[src]")
-        fallback = (inner.attributes["src"] or "") if inner else ""
-        items.append(Item(a.attributes["data-publishedfileid"], None, {
-            "appid": int(a.attributes.get("data-appid") or 0),
-            "image": image[1] if image else fallback if fallback.startswith("https://images.steamusercontent.com/") else None,
-            "title": _text(a.css_first(".imgWallHoverDescription q")),
-        }))
-    if not items and not _is_empty(tree, source):
-        raise CommunityError("截图或作品页格式有变化")
-    return Page(items, _complete(tree, source, len(items)))
-
-
-def parse_guides(source: str) -> Page:
-    tree, items = HTMLParser(source), []
-    for a in tree.css("a.workshopItemCollection"):
-        fid = re.search(r"[?&]id=(\d+)", a.attributes.get("href") or "")
-        title = _text(a.css_first(".workshopItemTitle"))
-        if not (fid and title):
-            raise CommunityError("指南页格式有变化")
-        img = a.css_first("img.workshopItemPreviewImage")
-        image = (img.attributes.get("src") or "") if img else ""
-        items.append(Item(fid[1], None, {
-            "title": title, "text": _text(a.css_first(".workshopItemShortDesc")),
-            "image": image if image.startswith("https://images.steamusercontent.com/") else None,
-        }))
-    if not items and not _is_empty(tree, source):
-        raise CommunityError("指南页格式有变化")
-    return Page(items, _complete(tree, source, len(items)))
-
-
 def parse_reviews(source: str) -> Page:
     tree, items = HTMLParser(source), []
     for box in tree.css(".review_box"):
@@ -188,17 +139,6 @@ class CommunityClient:
             return parse_comments(resp.json())
         except ValueError:
             raise CommunityError("评论区返回的不是 JSON") from None
-
-    async def screenshots(self, steamid: str) -> Page:
-        resp = await self._get(f"/profiles/{steamid}/screenshots/", appid=0, sort="newestfirst", browsefilter="myfiles", view="grid")
-        return parse_media(resp.text)
-
-    async def artworks(self, steamid: str) -> Page:
-        resp = await self._get(f"/profiles/{steamid}/images/", appid=0, sort="newestfirst", browsefilter="myfiles", view="grid")
-        return parse_media(resp.text)
-
-    async def guides(self, steamid: str) -> Page:
-        return parse_guides((await self._get(f"/profiles/{steamid}/myworkshopfiles/", section="guides", numperpage=30)).text)
 
     async def reviews(self, steamid: str) -> Page:
         resp = await self._get(f"/profiles/{steamid}/recommended/")

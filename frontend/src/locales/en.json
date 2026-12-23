@@ -105,6 +105,8 @@
     "可能": "Likely",
     "可选。填上 Key 后，个人页的“外部信息”里会直接显示数据。只在你打开时查询。": "Optional. With a key, data appears under “External” on each profile. Looked up only when you open it.",
     "各项内容的更新时间": "Update schedule",
+    "Steam 暂时不让这台服务器读取这部分，程序每小时会重试一次。": "Steam is not letting this server read this part right now. It will retry every hour.",
+    "暂时读不到名称": "Name unavailable for now",
     "名称获取中": "Loading name",
     "和 {name} 成为好友": "Became friends with {name}",
     "和好友比一比": "Compared with friends",

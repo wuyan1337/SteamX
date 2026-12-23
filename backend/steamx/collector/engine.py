@@ -25,8 +25,8 @@ from ..steam.community import CommunityBlocked, CommunityClient, CommunityError,
 log = logging.getLogger(__name__)
 SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
 FRIEND_JOBS = ("library", "friends", "bans")
-API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups")
-COMMUNITY_JOBS = ("details", "comments", "screenshots", "reviews", "group_names", "aliases", "artworks", "guides")
+API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups", "screenshots", "artworks", "guides")
+COMMUNITY_JOBS = ("details", "comments", "reviews", "group_names", "aliases")
 BAN_FIELDS = ("CommunityBanned", "VACBanned", "NumberOfVACBans", "NumberOfGameBans", "EconomyBan")
 
 ACH_PRIVATE = -1  # achievement_checks.total：这款游戏的成就未公开
@@ -420,6 +420,29 @@ class Collector:
         with transaction(self.con):
             if self._exists(profile["steamid"]):
                 self._sync_items(profile["steamid"], "group", Page([Item(g, None, {}) for g in gids], True))
+
+    async def _files(self, profile: sqlite3.Row, kind: str, filetype: int) -> None:
+        steamid = profile["steamid"]
+        if profile["visibility"] is None:
+            raise SteamError(f"{kind}: 还不知道资料是否公开，稍后再读")
+        if profile["visibility"] != 3:  # 资料未公开时返回 0 条，不能当成删光了
+            return
+        files, complete = await self.client.files(steamid, filetype)
+        items = [Item(f["publishedfileid"], f.get("time_created"), {
+            "appid": f.get("consumer_appid"), "title": f.get("title") or "", "text": (f.get("short_description") or "")[:500],
+            "image": f.get("preview_url") or None}) for f in files]
+        with transaction(self.con):
+            if self._exists(steamid):
+                self._sync_items(steamid, kind, Page(items, complete))
+
+    async def _screenshots(self, profile: sqlite3.Row) -> None:
+        await self._files(profile, "screenshot", 4)
+
+    async def _artworks(self, profile: sqlite3.Row) -> None:
+        await self._files(profile, "artwork", 2)
+
+    async def _guides(self, profile: sqlite3.Row) -> None:
+        await self._files(profile, "guide", 10)
 
     def _sync_items(self, steamid: str, kind: str, page: Page) -> None:
         """首次同步只作基线；完整列表中连续两次缺失才算消失。"""

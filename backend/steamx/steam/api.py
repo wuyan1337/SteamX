@@ -159,6 +159,21 @@ class SteamClient:
             return None
         return [g["gid"] for g in data.get("groups", [])] if data.get("success") else None
 
+    async def files(self, steamid: str, filetype: int) -> tuple[list[dict[str, Any]], bool]:
+        """公开的截图、作品或指南，以及是否已列出全部（最多读 5 页）。"""
+        out: list[dict[str, Any]] = []
+        for page in range(1, 6):
+            data = (await self._call("IPublishedFileService/GetUserFiles/v1", {
+                "steamid": steamid, "appid": 0, "type": "myfiles", "filetype": filetype, "page": page, "numperpage": 100,
+                "return_short_description": "true"})).get("response", {})
+            if "total" not in data:
+                raise SteamError("GetUserFiles: 返回内容不完整")
+            rows = data.get("publishedfiledetails", [])
+            out += rows
+            if not rows or len(out) >= data["total"]:
+                return [f for f in out if f.get("result") == 1 and f.get("visibility") == 0], len(out) >= data["total"]
+        return [f for f in out if f.get("result") == 1 and f.get("visibility") == 0], False
+
     async def achievements(self, steamid: str, appid: int) -> list[dict[str, Any]] | None:
         """全部成就；游戏没有成就时为空列表，这款游戏未公开时为 None（同一账号可能只有部分游戏未公开）。"""
         params = {"steamid": steamid, "appid": appid, "l": "schinese"}

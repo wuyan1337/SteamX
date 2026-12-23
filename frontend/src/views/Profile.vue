@@ -61,7 +61,11 @@
     const clueCount = computed(() => (lists.value.partners ?? []).filter((p) => p.tier === 'clue').length);
     const items = (kind) => (lists.value.items ?? []).filter((i) => i.kind === kind);
 
-    const none = (kind, text) => (profile.value.synced[kind] ? text : t('正在读取，稍后就会出现。'));
+    const none = (kind, text) => {
+        if (profile.value.synced[kind]) return text;
+        const blocked = ['comment', 'review'].includes(kind) && store.status?.community_paused_until;
+        return blocked ? t('Steam 暂时不让这台服务器读取这部分，程序每小时会重试一次。') : t('正在读取，稍后就会出现。');
+    };
 
     function achText(g) {
         if (g.ach_total > 0) return `${g.ach_done} / ${g.ach_total}`;
@@ -228,7 +232,7 @@
                         <h2 class="mb-1 font-semibold">{{ t('群组') }} {{ profile.synced.group ? items('group').length : '' }}</h2>
                         <ul class="grid gap-x-6 sm:grid-cols-2">
                             <li v-for="g in items('group')" :key="g.id" class="flex items-center gap-3 border-b py-2">
-                                <Person :person="{ name: g.data.name ?? '…', avatar: g.data.avatar }" size="size-8" /><a v-if="g.data.url" :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a><span v-else class="text-muted-foreground">{{ g.data.name ?? t('名称获取中') }}</span>
+                                <Person :person="{ name: g.data.name ?? '…', avatar: g.data.avatar }" size="size-8" /><a v-if="g.data.url" :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a><span v-else class="text-muted-foreground">{{ g.data.name ?? (store.status?.community_paused_until ? t('暂时读不到名称') : t('名称获取中')) }}</span>
                                 <Badge v-if="g.removed_at" variant="outline">{{ t('已离开') }}</Badge>
                             </li>
                         </ul>

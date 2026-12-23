@@ -29,6 +29,7 @@ class World:
         self.private_games = set()
         self.fail = None
         self.requests = 0
+        self.files: list[str] = []  # 截图
 
     def player(self, s, **kw):
         self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
@@ -53,6 +54,12 @@ class World:
             return httpx.Response(200, json={"response": {"player_level": 5, "player_xp": 9, "badges": []}})
         if "GroupList" in path:
             return httpx.Response(200, json={"response": {"success": True, "groups": []}})
+        if "GetUserFiles" in path:
+            rows = self.files if q["filetype"] == "4" and self.players[q["steamid"]]["communityvisibilitystate"] == 3 else []
+            size, page = int(q["numperpage"]), int(q["page"])
+            return httpx.Response(200, json={"response": {"total": len(rows), "publishedfiledetails": [
+                {"result": 1, "publishedfileid": i, "visibility": 0, "consumer_appid": 730, "time_created": 7, "title": i,
+                 "preview_url": "https://images.steamusercontent.com/x/"} for i in rows[(page - 1) * size : page * size]]}})
         if "Achievements" in path:
             if q["appid"] in self.private_games:
                 return httpx.Response(403, json={"playerstats": {"error": "Profile is not public", "success": False}})
@@ -106,6 +113,23 @@ def past(c, s=A):
 def spans(c, s=A):
     return [(r["state"], r["game_id"], r["started_at"] - T0, r["ended_at"] - T0)
             for r in c.con.execute("SELECT * FROM presence_spans WHERE steamid = ? ORDER BY id", (s,))]
+
+
+def test_screenshots(world):
+    c = make(world, target_screenshots=600)
+    c.add_target(A)
+    world.player(A)
+    world.files = [str(i) for i in range(150)]  # 两页
+    go(c, world, 60)
+    shots = "SELECT COUNT(*) FROM items WHERE kind = 'screenshot' AND removed_at IS NULL"
+    assert c.con.execute(shots).fetchone()[0] == 150 and past(c)[0] == ("screenshot_added", 7) and kinds(c) == []
+    world.player(A, communityvisibilitystate=1)  # 转为私密：看不到，不是删光了
+    go(c, world, 3600)
+    assert "screenshot_removed" not in kinds(c)
+    world.player(A)
+    world.files = ["new", *world.files[1:]]
+    go(c, world, 3600)
+    assert [k for k in kinds(c) if "shot" in k] == ["screenshot_added", "screenshot_removed"]
 
 
 def test_presence_merges_and_records_game(world):
