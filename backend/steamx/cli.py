@@ -31,7 +31,7 @@ async def check(client: SteamClient, target: str) -> None:
     print(f"游戏库：{len(games)} 个；有时长 {sum(bool(g.get('playtime_forever')) for g in games)} 个；"
           f"有最近游玩时间 {sum(bool(g.get('rtime_last_played')) for g in games)} 个")
     for g in sorted(games, key=lambda g: g.get("rtime_last_played", 0), reverse=True)[:5]:
-        at = datetime.fromtimestamp(g.get("rtime_last_played", 0)).strftime("%m-%d %H:%M")
+        at = datetime.fromtimestamp(g.get("rtime_last_played", 0)).strftime("%m-%d %H:%M") if g.get("rtime_last_played") else "未公开"
         print(f"  {g.get('name')}：总计 {g.get('playtime_forever', 0)} 分钟，最近 {at}")
 
 
