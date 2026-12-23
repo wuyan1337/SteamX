@@ -22,5 +22,5 @@
             <component :is="g.icon" class="size-4" :style="{ color: kinds === g.kinds.join() ? undefined : g.color }" aria-hidden="true" />{{ t(g.label) }}
         </button>
     </div>
-    <EventList :kinds="kinds" :steamid="withFriends ? '' : steamid" :circle="withFriends ? steamid : ''" />
+    <EventList :kinds="kinds" :steamid="withFriends ? '' : steamid" :friends-of="withFriends ? steamid : ''" />
 </template>

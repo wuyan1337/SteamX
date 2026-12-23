@@ -1,4 +1,4 @@
-"""统计、圈子、备注、外部信息、数据管理接口。"""
+"""统计、关系图、备注、外部信息、数据管理接口。"""
 from __future__ import annotations
 
 import asyncio
@@ -19,10 +19,9 @@ from pydantic import StringConstraints
 from starlette.background import BackgroundTask
 
 from .. import maintenance
-from ..analysis.circles import circles, freeze
+from ..analysis.relations import mutual_edges
 from ..analysis.stats import play_stats, ranking
 from ..collector.engine import Collector
-from ..db import transaction
 from ..providers import PROVIDERS, BadKey, ProviderError, Providers
 
 log = logging.getLogger(__name__)
@@ -50,10 +49,6 @@ def register(app: FastAPI, collector: Collector, providers: Providers, profile_o
              partners: Callable[[str], list[dict[str, Any]]]) -> None:
     con, cfg = collector.con, collector.cfg
 
-    def target_or_404(steamid: str) -> None:
-        if profile_or_404(steamid)["role"] != "target":
-            raise HTTPException(400, "这个账号不是目标")
-
     @app.get("/api/profiles/{steamid}/stats")
     async def stats(steamid: str, days: Annotated[int, Query(ge=1, le=366)] = 7, tz: str = "UTC") -> dict[str, Any]:
         profile_or_404(steamid)
@@ -64,38 +59,13 @@ def register(app: FastAPI, collector: Collector, providers: Providers, profile_o
         now = time.time()
         return {**play_stats(con, steamid, now, days, zone), "ranking": ranking(con, steamid, now - days * 86400)}
 
-    # ---- 圈子 ----
-    @app.get("/api/targets/{steamid}/circles")
-    async def get_circles(steamid: str) -> dict[str, Any]:
-        target_or_404(steamid)
-        return {**circles(con, steamid),
+    # ---- 关系图 ----
+    @app.get("/api/targets/{steamid}/graph")
+    async def graph(steamid: str) -> dict[str, Any]:
+        if profile_or_404(steamid)["role"] != "target":
+            raise HTTPException(400, "这个账号不是目标")
+        return {"edges": mutual_edges(con, steamid),
                 "together": {p["steamid"]: round(p["seconds"]) for p in partners(steamid) if p["tier"] != "clue"}}
-
-    @app.post("/api/targets/{steamid}/circles")
-    async def edit_circles(steamid: str, action: Annotated[Literal["rename", "move", "create", "reset"], Body()],
-                           circle: Annotated[int | None, Body()] = None, friend: Annotated[str | None, Body(max_length=20)] = None,
-                           name: Annotated[str | None, Body(max_length=40)] = None) -> dict[str, Any]:
-        target_or_404(steamid)
-        name = (name or "").strip() or None
-        with transaction(con):
-            if action == "reset":
-                con.execute("DELETE FROM circle_members WHERE target = ?", (steamid,))
-                con.execute("DELETE FROM circles WHERE target = ?", (steamid,))
-            else:
-                ids = freeze(con, steamid)
-                if circle is not None and circle not in ids:
-                    raise HTTPException(404, "没有这个圈子")
-                stored = ids.get(circle)
-                if action == "create":
-                    stored = con.execute("INSERT INTO circles (target, name) VALUES (?, ?)", (steamid, name or "新圈子")).lastrowid
-                if action == "rename":
-                    con.execute("UPDATE circles SET name = ? WHERE id = ?", (name, stored))
-                elif friend:
-                    if not con.execute("UPDATE circle_members SET circle = ? WHERE target = ? AND friend = ?", (stored, steamid, friend)).rowcount:
-                        raise HTTPException(404, "他不是这个目标的好友")
-                    con.execute("""DELETE FROM circles WHERE target = ? AND id <> ? AND id NOT IN
-                                   (SELECT circle FROM circle_members WHERE circle IS NOT NULL)""", (steamid, stored or 0))
-        return circles(con, steamid)
 
     # ---- 备注与标签 ----
     @app.put("/api/profiles/{steamid}/note")

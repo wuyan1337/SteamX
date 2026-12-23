@@ -103,8 +103,8 @@ def test_targets_are_kept_apart(web, world):  # noqa: F811
     assert people == {A: [A], B: [B], X: [A], Y: [B], Z: sorted([A, B])}
     for s in (A, B, X, Y, Z):
         c._event(s, "online")
-    assert {e["steamid"] for e in web.get(f"/api/events?circle={A}").json()} == {A, X, Z}
-    assert {e["steamid"] for e in web.get(f"/api/events?circle={B}").json()} == {B, Y, Z}
+    assert {e["steamid"] for e in web.get(f"/api/events?friends_of={A}").json()} == {A, X, Z}
+    assert {e["steamid"] for e in web.get(f"/api/events?friends_of={B}").json()} == {B, Y, Z}
 
 
 def test_data_endpoints(web, world, monkeypatch):  # noqa: F811

@@ -156,15 +156,15 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         return out
 
     @app.get("/api/events")
-    async def events(steamid: str | None = None, kinds: str | None = None, circle: str | None = None,
+    async def events(steamid: str | None = None, kinds: str | None = None, friends_of: str | None = None,
                      before: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 80) -> list[dict[str, Any]]:
         where, args = ["1"], []
         if steamid:
             where.append("e.steamid = ?")
             args.append(steamid)
-        if circle:  # 某个目标和他现在的好友
+        if friends_of:  # 某个目标和他现在的好友
             where.append("(e.steamid = ? OR e.steamid IN (SELECT friend FROM friend_edges WHERE steamid = ? AND removed_at IS NULL))")
-            args += [circle, circle]
+            args += [friends_of, friends_of]
         if kinds:
             names = kinds.split(",")
             where.append(f"e.kind IN ({','.join('?' * len(names))})")

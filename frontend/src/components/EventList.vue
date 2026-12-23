@@ -8,7 +8,7 @@
     import GameIcon from './GameIcon.vue';
     import Person from './Person.vue';
 
-    const props = defineProps({ steamid: { type: String, default: '' }, kinds: { type: String, default: '' }, circle: { type: String, default: '' } });
+    const props = defineProps({ steamid: { type: String, default: '' }, kinds: { type: String, default: '' }, friendsOf: { type: String, default: '' } });
     const PAGE = 80;
     const rows = ref([]);
     const loading = ref(true);
@@ -22,7 +22,7 @@
         const q = new URLSearchParams({ limit: PAGE, ...extra });
         if (props.steamid) q.set('steamid', props.steamid);
         if (props.kinds) q.set('kinds', props.kinds);
-        if (props.circle) q.set('circle', props.circle);
+        if (props.friendsOf) q.set('friends_of', props.friendsOf);
         return `/events?${q}`;
     };
 
@@ -74,7 +74,7 @@
         return out.map((d) => ({ day: d.day, events: condense(d.events) }));
     });
 
-    watch(() => [props.steamid, props.kinds, props.circle], load);
+    watch(() => [props.steamid, props.kinds, props.friendsOf], load);
     let timer;
     onMounted(() => {
         load();

@@ -128,6 +128,7 @@ MIGRATIONS = [
         WHERE kind = 'friend_added' AND json_extract(data, '$.since') > 0 AND at - json_extract(data, '$.since') > 86400;
     INSERT OR IGNORE INTO item_syncs SELECT steamid, 'friend', added_at FROM profiles WHERE role = 'target' AND friends_public = 1;
     """,
+    "DROP TABLE circle_members; DROP TABLE circles;",
 ]
 
 

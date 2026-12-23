@@ -1,4 +1,4 @@
-"""圈子、统计、备份、外部信息。"""
+"""关系图、统计、备份、外部信息。"""
 import json
 import sqlite3
 from dataclasses import replace
@@ -8,7 +8,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from steamx import db, maintenance
-from steamx.analysis.circles import circles, louvain
 from steamx.analysis.stats import play_stats, ranking
 from steamx.providers import Providers
 from steamx.web.app import create_app
@@ -16,17 +15,6 @@ from steamx.web.auth import Auth
 from test_engine import A, go, make, sid, world  # noqa: F401
 
 H = {"x-steamx": "1"}
-
-
-def clique(names):
-    return [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
-
-
-def test_louvain_splits_two_groups():
-    edges = clique("abcd") + clique("efg") + [("d", "e")]
-    assert louvain(list("gfedcba"), edges) == [list("abcd"), list("efg")]
-    assert louvain(list("ab"), []) == [["a"], ["b"]]
-    assert louvain(list("abcd"), clique("abcd")) == [list("abcd")]
 
 
 @pytest.fixture
@@ -56,26 +44,13 @@ def web(world, tmp_path):  # noqa: F811
     return client
 
 
-def test_circles_keep_manual_changes(web, world):  # noqa: F811
-    c, f = web.collector, [sid(i) for i in range(1, 9)]
-    world.friends = {A: f[:7], **{x: [A, *(y for y in f[:3] if y != x)] for x in f[:3]}, **{x: [A, *(y for y in f[3:6] if y != x)] for x in f[3:6]}}
+def test_graph_only_links_between_friends(web, world):  # noqa: F811
+    c, f = web.collector, [sid(i) for i in range(1, 5)]
+    world.friends = {A: f[:3], f[0]: [A, f[1], f[3]], f[1]: [A, f[0]], f[2]: None}  # f[3] 不是目标的好友
     c.add_target(A)
     go(c, world, 1900)
-    url = f"/api/targets/{A}/circles"
-    got = web.get(url).json()
-    assert [g["members"] for g in got["circles"]] == [f[:3], f[3:6]] and got["rest"] == [f[6]] and not got["edited"]
-    first = got["circles"][0]["id"]
-    got = web.post(url, json={"action": "rename", "circle": first, "name": "开黑"}, headers=H).json()
-    first = got["circles"][0]["id"]
-    assert got["edited"] and got["circles"][0]["name"] == "开黑"
-    got = web.post(url, json={"action": "move", "circle": first, "friend": f[5]}, headers=H).json()
-    assert got["circles"][0]["members"] == [*f[:3], f[5]]
-    world.friends = {**world.friends, A: f, f[7]: [A, *f[:3]], f[0]: [A, f[1], f[2], f[7]]}
-    go(c, world, 90000)  # 新好友自动归队，手动的不动
-    assert circles(c.con, A)["circles"][0]["members"] == [*f[:3], f[5], f[7]]
-    assert web.post(url, json={"action": "move", "circle": 999, "friend": f[5]}, headers=H).status_code == 404
-    assert not web.post(url, json={"action": "reset"}, headers=H).json()["edited"]
-    assert web.get(f"/api/targets/{f[0]}/circles").status_code == 400
+    assert web.get(f"/api/targets/{A}/graph").json() == {"edges": [[f[0], f[1]]], "together": {}}
+    assert web.get(f"/api/targets/{f[0]}/graph").status_code == 400
 
 
 def test_stats_split_days_by_timezone():

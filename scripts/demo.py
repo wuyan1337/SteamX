@@ -105,7 +105,7 @@ c._sync_items(A, "comment", Page([Item("1", NOW - 30 * H, {"author": "Mochi", "a
 c._sync_items(A, "review", Page([Item("105600", None, {"appid": 105600, "recommended": True, "text": "玩了三遍还想玩", "hours": "300"})], True))
 c._sync_items(A, "group", Page([Item("1", None, {}), Item("2", None, {})], True))
 con.execute("INSERT INTO groups VALUES ('1', '周末开黑小队', 'x', NULL)")
-# 三个互相认识的小圈子
+# 谁和谁互相认识
 for ring in ((1, 2, 3, 4), (5, 6, 7, 8), (10, 11, 3)):
     for x in ring:
         for y in ring:
