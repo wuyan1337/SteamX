@@ -76,7 +76,7 @@ export function describe(e) {
         case 'badge_added':
             return item(Award, d.appid ? t('获得 {game} 徽章（{n} 级）', { game, n: d.level }) : t(STEAM_BADGES[d.badgeid] ?? '获得 Steam 活动徽章', { n: d.level }));
         case 'friend_added': return item(UserPlus, t('和 {name} 成为好友', { name: d.friend_name }));
-        case 'friend_removed': return item(UserMinus, t('与 {name} 不再是好友', { name: d.friend_name }), t('看不出是谁删除的，也可能是对方账号变化'));
+        case 'friend_removed': return item(UserMinus, t('与 {name} 不再是好友', { name: d.friend_name }));
         case 'group_added': return item(Users, t('加入群组 {name}', { name: d.name ?? '' }));
         case 'group_removed': return item(Users, t('离开群组 {name}', { name: d.name ?? '' }));
         case 'comment_added': return item(MessageSquare, t('{name} 在主页留言', { name: d.author }), d.text);
