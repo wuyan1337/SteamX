@@ -192,6 +192,10 @@ class Collector:
     def _interval(self, kind: str, profile: sqlite3.Row, calls: int) -> float:
         c = self.cfg
         if profile["role"] == "target":
+            if kind == "friends" and self.con.execute(
+                """SELECT 1 FROM friend_edges JOIN profiles p USING (steamid)
+                   WHERE steamid = ? AND p.friends_public AND misses AND removed_at IS NULL LIMIT 1""", (profile["steamid"],)).fetchone():
+                return 60  # 有人刚从列表里消失，尽快复查确认
             return getattr(c, "target_details" if kind == "group_names" else f"target_{kind}")
         value = {"library": c.friend_library, "friends": c.friend_friends, "bans": c.friend_bans}[kind]
         if kind == "library" and self.clock() - (profile["last_seen_active"] or profile["added_at"]) > c.idle_after:

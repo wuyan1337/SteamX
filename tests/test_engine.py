@@ -242,16 +242,28 @@ def test_friend_removed_only_after_two_reads(world):
     go(c, world, 60)
     assert kinds(c) == []  # 首次读取只是基线
     world.friends[A] = [sid(1)]
-    go(c, world, 1800)
+    go(c, world, 300)
     assert "friend_removed" not in kinds(c)
-    world.friends[A] = None  # 转为私密，不算删除
+    world.friends[A] = None  # 转为私密，不算删除，也不一直每分钟复查
     go(c, world, 1800)
     assert kinds(c) == ["privacy"]
+    row = c.con.execute("SELECT * FROM profiles WHERE steamid = ?", (A,)).fetchone()
+    assert c._interval("friends", row, 0) == c.cfg.target_friends
     world.friends[A] = [sid(1), sid(3)]
     go(c, world, 1800)
     assert kinds(c)[1:] == ["privacy", "friend_added", "friend_removed"]
     active = {r[0] for r in c.con.execute("SELECT steamid FROM profiles WHERE active")}
     assert active == {A, sid(1), sid(3)}
+
+
+def test_friend_removal_is_confirmed_quickly(world):
+    c = make(world)
+    c.add_target(A)
+    world.friends[A] = [sid(1), sid(2)]
+    go(c, world, 60)
+    world.friends[A] = [sid(1)]
+    go(c, world, 360)  # 5 分钟内发现，1 分钟后确认
+    assert kinds(c) == ["friend_removed"]
 
 
 def test_hidden_playtime_is_not_reset(world):
