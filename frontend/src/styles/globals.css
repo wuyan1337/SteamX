@@ -1,0 +1,181 @@
+@import 'tailwindcss';
+@import 'vue-sonner/style.css';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/noto-sans-sc';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    /* --destructive-foreground: oklch(0.577 0.245 27.325); */
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    /* defalut 0.625rem */
+    --radius: 0.375rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+
+    --status-game: #0a7d1c;
+    --status-online: #2370cd;
+    --status-warn: #9a5b00;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --series-4: #f2a600;
+    --series-5: #ee7fac;
+    --series-6: #008a17;
+    --series-7: #6a4ce2;
+    --series-other: #8a8a8a;
+    --idle: #c2c2c2;
+}
+
+.dark {
+    /* --background: oklch(0.145 0 0); */
+    --background: oklch(0.205 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.32 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    /* --destructive-foreground: oklch(0.637 0.237 25.331); */
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+
+    --status-game: #53c556;
+    --status-online: #6aabf1;
+    --status-warn: #fbb315;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-other: #8f8f8f;
+    --idle: #5a5a5a;
+}
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: calc(var(--radius));
+    --radius-xl: calc(var(--radius) + 2px);
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+
+    /* VRChat Status Colors */
+    --color-status-online: var(--status-online);
+    --color-status-joinme: var(--status-joinme);
+    --color-status-askme: var(--status-askme);
+    --color-status-busy: var(--status-busy);
+    --color-status-active: var(--status-active);
+    --color-status-offline: var(--status-offline);
+    --color-status-offline-alt: var(--status-offline-alt);
+    --color-status-offline-card: var(--status-offline-card);
+
+    /* Platform Colors */
+    --color-platform-pc: var(--platform-pc);
+    --color-platform-quest: var(--platform-quest);
+    --color-platform-ios: var(--platform-ios);
+
+    /* Favorite Group Visibility Colors */
+    --color-visibility-public: var(--visibility-public);
+    --color-visibility-friends: var(--visibility-friends);
+    --color-visibility-private: var(--visibility-private);
+    --color-game: var(--status-game);
+    --color-online: var(--status-online);
+    --color-warn: var(--status-warn);
+    --font-sans: 'Inter Variable', 'Noto Sans SC Variable', system-ui, sans-serif;
+    /* 辅助文字不小于 13px */
+    --text-xs: 0.8125rem;
+    --text-xs--line-height: 1.25rem;
+}
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+    body {
+        @apply bg-background text-foreground font-sans text-sm antialiased;
+        font-feature-settings: 'tnum';
+    }
+    button {
+        cursor: pointer;
+    }
+    :focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+}
+
+@utility hatch-unknown {
+    background: repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 6px);
+}
+
+@utility hatch-hidden {
+    background-image: repeating-linear-gradient(135deg, var(--background) 0 2px, transparent 2px 6px);
+}

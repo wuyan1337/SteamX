@@ -40,6 +40,10 @@ class TargetNotFound(SteamError):
     pass
 
 
+class NoStats(SteamError):
+    """这个游戏没有成就。"""
+
+
 class SteamClient:
     def __init__(
         self,
@@ -91,6 +95,8 @@ class SteamClient:
                 if body is None:
                     raise InvalidKey("Steam 拒绝了 API Key，请检查 STEAM_API_KEY")
                 raise PrivateData(f"{method}: 数据未公开")
+            if code == 400 and method == "GetPlayerAchievements":
+                raise NoStats(f"{method}: 没有成就")
             if (code >= 500 or code == 200) and not last:
                 await self._sleep(wait)
                 continue
@@ -132,6 +138,31 @@ class SteamClient:
         if "games" not in data and "game_count" not in data:
             return None  # 未公开时 Steam 返回空的 response
         return data.get("games", [])
+
+    async def badges(self, steamid: str) -> dict[str, Any] | None:
+        try:
+            data = (await self._call("IPlayerService/GetBadges/v1", {"steamid": steamid})).get("response", {})
+        except PrivateData:
+            return None
+        return data if "player_level" in data else None
+
+    async def groups(self, steamid: str) -> list[str] | None:
+        try:
+            data = (await self._call("ISteamUser/GetUserGroupList/v1", {"steamid": steamid})).get("response", {})
+        except PrivateData:
+            return None
+        return [g["gid"] for g in data.get("groups", [])] if data.get("success") else None
+
+    async def achievements(self, steamid: str, appid: int) -> list[dict[str, Any]] | None:
+        """全部成就；游戏没有成就时为空列表，这款游戏未公开时为 None（同一账号可能只有部分游戏未公开）。"""
+        params = {"steamid": steamid, "appid": appid, "l": "schinese"}
+        try:
+            data = (await self._call("ISteamUserStats/GetPlayerAchievements/v1", params)).get("playerstats", {})
+        except PrivateData:
+            return None
+        except NoStats:
+            return []
+        return data.get("achievements", []) if data.get("success") else []
 
     async def resolve(self, text: str) -> str:
         """把主页链接、自定义名、SteamID 或好友代码解析成 SteamID64。"""

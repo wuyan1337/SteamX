@@ -1,0 +1,35 @@
+import { createPinia } from 'pinia';
+import { createApp } from 'vue';
+import { createRouter, createWebHistory } from 'vue-router';
+import App from './App.vue';
+import { setUnauthorizedHandler } from './lib/api';
+import { applyTheme } from './lib/theme';
+import { useStore } from './store';
+import './styles/globals.css';
+
+applyTheme();
+const router = createRouter({
+    history: createWebHistory(),
+    routes: [
+        { path: '/', name: 'feed', component: () => import('./views/Feed.vue') },
+        { path: '/people', name: 'people', component: () => import('./views/People.vue') },
+        { path: '/u/:id', name: 'profile', component: () => import('./views/Profile.vue') },
+        { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
+        { path: '/login', name: 'login', component: () => import('./views/Login.vue') },
+        { path: '/:rest(.*)', redirect: '/' }
+    ],
+    scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 }
+});
+const app = createApp(App).use(createPinia()).use(router);
+const store = useStore();
+
+setUnauthorizedHandler(() => {
+    store.user = false;
+    if (router.currentRoute.value.name !== 'login') router.replace('/login');
+});
+router.beforeEach(async (to) => {
+    if (store.user === null) await store.check().catch(() => (store.user = false));
+    if (!store.user && to.name !== 'login') return '/login';
+    if (store.user && to.name === 'login') return '/';
+});
+app.mount('#app');

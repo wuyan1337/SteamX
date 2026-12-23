@@ -1,8 +1,11 @@
 """SQLite 连接与版本化迁移。新增迁移只能追加，不能改已发布的条目。"""
 from __future__ import annotations
 
+import fcntl
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 MIGRATIONS = [
@@ -58,6 +61,37 @@ MIGRATIONS = [
         day TEXT NOT NULL, method TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (day, method)
     ) WITHOUT ROWID;
     """,
+    """
+    ALTER TABLE profiles ADD COLUMN level INTEGER;
+    ALTER TABLE profiles ADD COLUMN xp INTEGER;
+    ALTER TABLE profiles ADD COLUMN summary TEXT;
+    ALTER TABLE profiles ADD COLUMN custom_url TEXT;
+    ALTER TABLE games ADD COLUMN icon TEXT;
+    -- 评论、截图、评测、群组、徽章共用一张表，判断新增和消失的规则一致
+    CREATE TABLE items (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        kind TEXT NOT NULL, item_id TEXT NOT NULL, at REAL, data TEXT NOT NULL,
+        first_seen REAL NOT NULL, misses INTEGER NOT NULL DEFAULT 0, removed_at REAL,
+        PRIMARY KEY (steamid, kind, item_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE item_syncs (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        kind TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (steamid, kind)
+    ) WITHOUT ROWID;
+    CREATE TABLE groups (gid TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT, avatar TEXT);
+    CREATE TABLE achievements (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        appid INTEGER NOT NULL, api TEXT NOT NULL, name TEXT NOT NULL, description TEXT, unlocked_at INTEGER NOT NULL,
+        PRIMARY KEY (steamid, appid, api)
+    ) WITHOUT ROWID;
+    CREATE TABLE achievement_checks (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        appid INTEGER NOT NULL, at REAL NOT NULL, total INTEGER NOT NULL, PRIMARY KEY (steamid, appid)
+    ) WITHOUT ROWID;
+    CREATE TABLE auth (id INTEGER PRIMARY KEY CHECK (id = 1), password TEXT NOT NULL, initial INTEGER NOT NULL);
+    CREATE TABLE sessions (token TEXT PRIMARY KEY, expires_at REAL NOT NULL) WITHOUT ROWID;
+    """,
+    "CREATE TABLE pauses (source TEXT PRIMARY KEY, until REAL NOT NULL) WITHOUT ROWID;",
 ]
 
 
@@ -66,7 +100,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-    con = sqlite3.connect(path, timeout=10, isolation_level=None)
+    con = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)  # 只在事件循环线程使用，测试客户端除外
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode = WAL")
     con.execute("PRAGMA synchronous = NORMAL")
@@ -91,3 +125,14 @@ class transaction:
 
     def __exit__(self, exc_type, *_: object) -> None:
         self.con.execute("ROLLBACK" if exc_type else "COMMIT")
+
+
+@contextmanager
+def exclusive(data_dir: Path) -> Iterator[None]:
+    """同一个数据目录只允许一个采集程序。"""
+    with open(data_dir / "collector.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("已有一个采集程序在使用这个数据库") from None
+        yield

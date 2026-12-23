@@ -24,6 +24,8 @@ class World:
     def __init__(self):
         self.now = T0
         self.players, self.friends, self.games, self.bans = {}, {}, {}, {}
+        self.achieved = False
+        self.private_games = set()
         self.fail = None
         self.requests = 0
 
@@ -46,6 +48,18 @@ class World:
             if fl is None:
                 return httpx.Response(401, json={})
             return httpx.Response(200, json={"friendslist": {"friends": [{"steamid": f, "friend_since": 5} for f in fl]}})
+        if "Badges" in path:
+            return httpx.Response(200, json={"response": {"player_level": 5, "player_xp": 9, "badges": []}})
+        if "GroupList" in path:
+            return httpx.Response(200, json={"response": {"success": True, "groups": []}})
+        if "Achievements" in path:
+            if q["appid"] in self.private_games:
+                return httpx.Response(403, json={"playerstats": {"error": "Profile is not public", "success": False}})
+            if q["appid"] == "440":
+                return httpx.Response(400, json={"playerstats": {"success": False}})
+            return httpx.Response(200, json={"playerstats": {"success": True, "achievements": [
+                {"apiname": "A1", "achieved": int(self.achieved), "unlocktime": int(self.now), "name": "First", "description": ""},
+                {"apiname": "A2", "achieved": 0, "unlocktime": 0, "name": "Second"}]}})
         games = self.games.get(q["steamid"])
         body = {} if games is None else {"game_count": len(games), "games": [
             {"appid": a, "name": f"G{a}", "playtime_forever": m, "rtime_last_played": 0} for a, m in games.items()]}
@@ -205,6 +219,45 @@ def test_error_kinds(world):
         world.fail = resp
         with pytest.raises(exc):
             asyncio.run(c.client.summaries([A]))
+
+
+def test_achievements_only_after_baseline(world):
+    c = make(world)
+    c.add_target(A)
+    world.games[A] = {730: 100, 440: 5}
+    world.achieved = True
+    go(c, world, 1800)
+    assert kinds(c) == []  # 已有成就只作基线
+    calls = c.con.execute("SELECT SUM(calls) FROM api_usage WHERE method = 'GetPlayerAchievements'").fetchone()[0]
+    assert calls == 2  # 时长没变就不再查
+
+
+def test_private_game_does_not_block_other_achievements(world):
+    c = make(world)
+    c.add_target(A)
+    world.games[A] = {252490: 100, 730: 100}
+    world.private_games, world.achieved = {"252490"}, True
+    go(c, world, 1800)
+    checks = "SELECT appid, total FROM achievement_checks ORDER BY appid"
+    assert [tuple(r) for r in c.con.execute(checks)] == [(730, 2), (252490, -1)]
+    world.private_games = set()  # 一天后重试，变公开时已有的成就只作基线
+    go(c, world, 90000)
+    assert [tuple(r) for r in c.con.execute(checks)] == [(730, 2), (252490, 2)]
+    assert "achievement" not in kinds(c)
+
+
+def test_hidden_play_reaches_the_feed(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    go(c, world, 4 * 3600)
+    for m in range(30, 91, 30):  # 显示离线，但时长每半小时涨 30 分钟
+        world.games[A] = {730: 100 + m}
+        go(c, world, 1800)
+    rows = [json.loads(r[0]) for r in c.con.execute("SELECT data FROM events WHERE kind = 'hidden'")]
+    assert len(rows) == 1 and rows[0]["game"] == "G730"  # 同一段合并成一条
+    assert 80 * 60 <= rows[0]["end"] - rows[0]["start"] <= 100 * 60
 
 
 def test_day_with_200_friends_stays_in_budget(world):

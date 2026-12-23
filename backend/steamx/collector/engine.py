@@ -15,21 +15,37 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..analysis.store import hidden_play
 from ..config import Settings
 from ..db import transaction
 from ..steam.api import InvalidKey, RateLimited, SteamClient, SteamError
+from ..steam.community import CommunityBlocked, CommunityClient, CommunityError, Item, Page
 
 log = logging.getLogger(__name__)
 SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
+FRIEND_JOBS = ("library", "friends", "bans")
+API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups")
+COMMUNITY_JOBS = ("details", "comments", "screenshots", "reviews", "group_names")
 BAN_FIELDS = ("CommunityBanned", "VACBanned", "NumberOfVACBans", "NumberOfGameBans", "EconomyBan")
+
+ACH_PRIVATE = -1  # achievement_checks.total：这款游戏的成就未公开
 
 
 class Collector:
     def __init__(
-        self, con: sqlite3.Connection, client: SteamClient, settings: Settings, clock: Callable[[], float] = time.time
+        self, con: sqlite3.Connection, client: SteamClient, settings: Settings, clock: Callable[[], float] = time.time,
+        community: CommunityClient | None = None,
     ) -> None:
         self.con, self.client, self.cfg, self.clock = con, client, settings, clock
+        self.community = community
         self.paused_until = 0.0
+        # 存库：重启后也要等满，不能马上再去碰限制
+        paused = con.execute("SELECT until FROM pauses WHERE source = 'community'").fetchone()
+        self.community_paused_until = paused[0] if paused else 0.0
+        self.last_poll: float | None = None
+        self.error: str | None = None
+        if community:
+            community.on_call = self._count_call
         client.on_call = self._count_call
 
     # ---- 额度 ------------------------------------------------------------
@@ -42,7 +58,7 @@ class Collector:
         )
 
     def calls_today(self) -> int:
-        return self.con.execute("SELECT COALESCE(SUM(calls), 0) FROM api_usage WHERE day = ?", (self._day(),)).fetchone()[0]
+        return self.con.execute("SELECT COALESCE(SUM(calls), 0) FROM api_usage WHERE method <> 'community' AND day = ?", (self._day(),)).fetchone()[0]
 
     # ---- 名单 ------------------------------------------------------------
     def add_target(self, steamid: str) -> None:
@@ -59,6 +75,9 @@ class Collector:
                      WHERE t.role = 'target' AND e.friend = profiles.steamid)"""
             )
             self.con.execute("DELETE FROM friend_edges WHERE friend NOT IN (SELECT steamid FROM profiles)")
+            self.con.execute(
+                f"DELETE FROM jobs WHERE steamid = ? AND kind NOT IN ({','.join('?' * len(FRIEND_JOBS))})", (steamid, *FRIEND_JOBS)
+            )
             self._refresh_active()
 
     def _ensure_profile(self, steamid: str, role: str) -> None:
@@ -72,13 +91,21 @@ class Collector:
         )
         if old and old["active"] and (role == "friend" or old["role"] == "target"):
             return
-        for kind in ("library", "friends", "bans"):
+        for kind in (*API_JOBS, *COMMUNITY_JOBS) if role == "target" else FRIEND_JOBS:
             # 目标立即采集；好友按 ID 打散到一个周期内，避免同时到期
             due = now if role == "target" else now + zlib.crc32(f"{kind}{steamid}".encode()) % int(self.cfg.friend_library)
             self.con.execute(
                 """INSERT INTO jobs (steamid, kind, due_at) VALUES (?, ?, ?)
                    ON CONFLICT DO UPDATE SET due_at = MIN(due_at, excluded.due_at), failures = 0""",
                 (steamid, kind, due),
+            )
+
+    def ensure_jobs(self) -> None:
+        """升级后给已有目标补上新增的任务。"""
+        for kind in (*API_JOBS, *COMMUNITY_JOBS):
+            self.con.execute(
+                "INSERT OR IGNORE INTO jobs (steamid, kind, due_at) SELECT steamid, ?, ? FROM profiles WHERE role = 'target'",
+                (kind, self.clock()),
             )
 
     def _refresh_active(self) -> None:
@@ -103,6 +130,7 @@ class Collector:
         if not ids:
             return
         players = await self.client.summaries(ids)
+        self.last_poll, self.error = self.clock(), None
         with transaction(self.con):
             for steamid in ids:
                 if steamid in players:
@@ -153,7 +181,7 @@ class Collector:
     def _interval(self, kind: str, profile: sqlite3.Row, calls: int) -> float:
         c = self.cfg
         if profile["role"] == "target":
-            return {"library": c.target_library, "friends": c.target_friends, "bans": c.target_bans}[kind]
+            return getattr(c, "target_details" if kind == "group_names" else f"target_{kind}")
         value = {"library": c.friend_library, "friends": c.friend_friends, "bans": c.friend_bans}[kind]
         if kind == "library" and self.clock() - (profile["last_seen_active"] or profile["added_at"]) > c.idle_after:
             value = c.idle_library
@@ -165,9 +193,10 @@ class Collector:
         if calls >= self.cfg.hard_limit or self.clock() < self.paused_until:
             return 0
         rows = self.con.execute(
-            """SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
-               WHERE j.due_at <= ? AND p.active ORDER BY p.role = 'target' DESC, j.due_at LIMIT ?""",
-            (self.clock(), limit),
+            f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
+               WHERE j.due_at <= ? AND p.active AND j.kind IN ({','.join('?' * len(API_JOBS))})
+               ORDER BY p.role = 'target' DESC, j.due_at LIMIT ?""",
+            (self.clock(), *API_JOBS, limit),
         ).fetchall()
         done = 0
         bans = [r for r in rows if r["kind"] == "bans"]
@@ -177,10 +206,8 @@ class Collector:
             try:
                 if kind == "bans":
                     await self._bans([r["steamid"] for r in group])
-                elif kind == "library":
-                    await self._library(group[0])
                 else:
-                    await self._friends(group[0])
+                    await getattr(self, f"_{kind}")(group[0])
             except RateLimited as exc:
                 self.paused_until = self.clock() + max(60.0, exc.retry_after)
                 log.warning("%s，暂停 %.0f 秒", exc, max(60.0, exc.retry_after))
@@ -230,13 +257,15 @@ class Collector:
             if not public:
                 return  # 不记为有效检查，也不把时长归零
             last_check = self.con.execute("SELECT MAX(at) FROM library_checks WHERE steamid = ?", (steamid,)).fetchone()[0]
+            grew = False
             for g in games:
                 appid, minutes = int(g["appid"]), int(g.get("playtime_forever", 0))
                 played = int(g.get("rtime_last_played", 0)) or None
                 if g.get("name"):
                     self.con.execute(
-                        "INSERT INTO games VALUES (?, ?) ON CONFLICT DO UPDATE SET name = excluded.name WHERE name <> excluded.name",
-                        (appid, g["name"]),
+                        """INSERT INTO games (appid, name, icon) VALUES (?, ?, ?) ON CONFLICT DO UPDATE
+                           SET name = excluded.name, icon = excluded.icon WHERE name <> excluded.name OR icon IS NOT excluded.icon""",
+                        (appid, g["name"], g.get("img_icon_url") or None),
                     )
                 prev = known.get(appid)
                 if prev is None and not minutes:
@@ -247,8 +276,27 @@ class Collector:
                 if prev is None or prev["minutes"] != minutes or prev["last_played"] != played:
                     self._playtime(steamid, appid, now, minutes, played)
                 if prev is not None and minutes > prev["minutes"]:
-                    self.con.execute("UPDATE profiles SET last_seen_active = ? WHERE steamid = ?", (now, steamid))
+                    grew = True
             self.con.execute("INSERT OR IGNORE INTO library_checks VALUES (?, ?)", (steamid, now))
+            if grew:
+                self.con.execute("UPDATE profiles SET last_seen_active = ? WHERE steamid = ?", (now, steamid))
+                self._record_hidden(steamid)
+
+    def _record_hidden(self, steamid: str) -> None:
+        """时长在显示离线时增长：写入动态；同一段继续增长时更新原来那条。"""
+        now = self.clock()
+        for h in hidden_play(self.con, steamid, now - 2 * 86400, now):
+            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong}
+            for row in self.con.execute(
+                "SELECT id, data FROM events WHERE steamid = ? AND kind = 'hidden' ORDER BY id DESC LIMIT 20", (steamid,)
+            ).fetchall():
+                old = json.loads(row["data"])
+                if old["appid"] == h.appid and h.start <= old["end"] + 1800 and h.end >= old["start"] - 1800:
+                    data["start"], data["end"] = min(old["start"], h.start), max(old["end"], h.end)
+                    self.con.execute("UPDATE events SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), row["id"]))
+                    break
+            else:
+                self._event(steamid, "hidden", **data)
 
     def _playtime(self, steamid: str, appid: int, at: float, minutes: int, last_played: int | None) -> None:
         self.con.execute("INSERT OR REPLACE INTO playtime_log VALUES (?, ?, ?, ?, ?)", (steamid, appid, at, minutes, last_played))
@@ -310,10 +358,147 @@ class Collector:
                     if old is not None:
                         self._event(steamid, "bans", old=old, new=new)
 
+    async def _achievements(self, profile: sqlite3.Row) -> None:
+        """只查上次检查后时长有变化的游戏；首次逐步补齐全部历史。"""
+        steamid = profile["steamid"]
+        due = self.con.execute(
+            """SELECT p.appid, c.total AS checked FROM (
+                 SELECT appid, MAX(at) AS at, MAX(last_played) AS played FROM playtime_log WHERE steamid = ? AND minutes > 0 GROUP BY appid
+               ) p LEFT JOIN achievement_checks c ON c.steamid = ? AND c.appid = p.appid
+               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?) ORDER BY p.played DESC LIMIT 40""",
+            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400),
+        ).fetchall()
+        for row in due:
+            appid = row["appid"]
+            result = await self.client.achievements(steamid, appid)
+            total = ACH_PRIVATE if result is None else len(result)
+            with transaction(self.con):
+                if not self._exists(steamid):
+                    return
+                for a in result or []:
+                    if not a.get("achieved"):
+                        continue
+                    at = int(a.get("unlocktime") or 0)
+                    new = self.con.execute(
+                        "INSERT OR IGNORE INTO achievements VALUES (?, ?, ?, ?, ?, ?)",
+                        (steamid, appid, a["apiname"], a.get("name") or a["apiname"], a.get("description") or None, at),
+                    ).rowcount
+                    if new and row["checked"] not in (None, ACH_PRIVATE):
+                        self._event(steamid, "achievement", appid=appid, name=a.get("name") or a["apiname"],
+                                    description=a.get("description") or None, unlocked_at=at)
+                self.con.execute("INSERT OR REPLACE INTO achievement_checks VALUES (?, ?, ?, ?)",
+                                 (steamid, appid, self.clock(), total))
+
+    async def _badges(self, profile: sqlite3.Row) -> None:
+        steamid = profile["steamid"]
+        data = await self.client.badges(steamid)
+        if data is None:
+            return
+        items = [Item(f"{b.get('appid', 0)}-{b['badgeid']}-{b.get('border_color', 0)}-{b['level']}", b.get("completion_time"),
+                      {"appid": b.get("appid"), "badgeid": b["badgeid"], "level": b["level"], "xp": b.get("xp", 0)})
+                 for b in data.get("badges", [])]
+        with transaction(self.con):
+            if not self._exists(steamid):
+                return
+            if profile["level"] is not None and profile["level"] != data["player_level"]:
+                self._event(steamid, "level", old=profile["level"], new=data["player_level"])
+            self.con.execute("UPDATE profiles SET level = ?, xp = ? WHERE steamid = ?",
+                             (data["player_level"], data.get("player_xp"), steamid))
+            self._sync_items(steamid, "badge", Page(items, False))
+
+    async def _groups(self, profile: sqlite3.Row) -> None:
+        gids = await self.client.groups(profile["steamid"])
+        if gids is None:
+            return
+        with transaction(self.con):
+            if self._exists(profile["steamid"]):
+                self._sync_items(profile["steamid"], "group", Page([Item(g, None, {}) for g in gids], True))
+
+    def _sync_items(self, steamid: str, kind: str, page: Page) -> None:
+        """首次同步只作基线；完整列表中连续两次缺失才算消失。"""
+        now = self.clock()
+        first = not self.con.execute("SELECT 1 FROM item_syncs WHERE steamid = ? AND kind = ?", (steamid, kind)).fetchone()
+        old = {r["item_id"]: r for r in self.con.execute("SELECT * FROM items WHERE steamid = ? AND kind = ?", (steamid, kind))}
+        for item in page.items:
+            row, data = old.get(item.id), json.dumps(item.data, ensure_ascii=False)
+            self.con.execute(
+                """INSERT INTO items (steamid, kind, item_id, at, data, first_seen) VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT DO UPDATE SET data = excluded.data, misses = 0, removed_at = NULL
+                   WHERE data <> excluded.data OR misses OR removed_at IS NOT NULL""",
+                (steamid, kind, item.id, item.at, data, now),
+            )
+            if not first and (row is None or row["removed_at"]):
+                self._event(steamid, f"{kind}_added", item=item.id, **item.data)
+        if page.complete:
+            present = {i.id for i in page.items}
+            for item_id, row in old.items():
+                if item_id in present or row["removed_at"]:
+                    continue
+                gone = row["misses"] >= 1
+                self.con.execute("UPDATE items SET misses = misses + 1, removed_at = ? WHERE steamid = ? AND kind = ? AND item_id = ?",
+                                 (now if gone else None, steamid, kind, item_id))
+                if gone:
+                    self._event(steamid, f"{kind}_removed", item=item_id, **json.loads(row["data"]))
+        self.con.execute("INSERT OR REPLACE INTO item_syncs VALUES (?, ?, ?)", (steamid, kind, now))
+
+    # ---- 社区页面 --------------------------------------------------------
+    async def run_community_job(self) -> bool:
+        """每次只跑一个；被拦就整体停一小时。资料未公开时不访问。"""
+        if self.community is None or self.clock() < self.community_paused_until:
+            return False
+        row = self.con.execute(
+            f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
+                WHERE j.due_at <= ? AND p.role = 'target' AND p.visibility = 3
+                  AND j.kind IN ({','.join('?' * len(COMMUNITY_JOBS))}) ORDER BY j.due_at LIMIT 1""",
+            (self.clock(), *COMMUNITY_JOBS),
+        ).fetchone()
+        if row is None:
+            return False
+        steamid, kind = row["steamid"], row["kind"]
+        try:
+            if kind == "group_names":
+                await self._group_names(steamid)
+            elif kind == "details":
+                self._save_details(row, await self.community.details(steamid))
+            else:
+                page = await getattr(self.community, kind)(steamid)
+                with transaction(self.con):
+                    if self._exists(steamid):
+                        self._sync_items(steamid, kind.removesuffix("s"), page)
+        except CommunityBlocked as exc:
+            self.community_paused_until = self.clock() + 3600
+            self.con.execute("INSERT OR REPLACE INTO pauses VALUES ('community', ?)", (self.community_paused_until,))
+            log.warning("%s，社区采集暂停一小时", exc)
+            return False
+        except CommunityError as exc:
+            log.warning("%s：%s", kind, exc)
+            self._reschedule(row, min(6 * 3600, 600 * 2 ** row["failures"]), row["failures"] + 1)
+        else:
+            self._reschedule(row, self._interval(kind, row, 0), 0)
+        return True
+
+    def _save_details(self, profile: sqlite3.Row, new: dict[str, str]) -> None:
+        with transaction(self.con):
+            for field, value in new.items():
+                if profile[field] is not None and profile[field] != value and self._exists(profile["steamid"]):
+                    self._event(profile["steamid"], "profile", field=field, old=profile[field], new=value)
+            self.con.execute("UPDATE profiles SET summary = ?, custom_url = ? WHERE steamid = ?",
+                             (new["summary"], new["custom_url"], profile["steamid"]))
+
+    async def _group_names(self, steamid: str) -> None:
+        missing = self.con.execute(
+            "SELECT item_id FROM items WHERE steamid = ? AND kind = 'group' AND item_id NOT IN (SELECT gid FROM groups) LIMIT 30", (steamid,)
+        ).fetchall()
+        for row in missing:
+            g = await self.community.group(row["item_id"])
+            self.con.execute("INSERT OR REPLACE INTO groups VALUES (?, ?, ?, ?)", (row["item_id"], g["name"], g["url"], g["avatar"]))
+
     # ---- 常驻 ------------------------------------------------------------
     async def run(self) -> None:
         """状态和深度任务分开跑，慢任务不会拖住每分钟的状态采样。"""
+        self.ensure_jobs()
         async with asyncio.TaskGroup() as tg:
+            tg.create_task(self._community_loop())
             tg.create_task(self._presence_loop())
             tg.create_task(self._job_loop())
 
@@ -328,6 +513,7 @@ class Collector:
             except InvalidKey:
                 raise
             except SteamError as exc:
+                self.error = str(exc)
                 log.warning("%s", exc)
             await asyncio.sleep(max(1.0, self.cfg.presence_interval - (time.monotonic() - started)))
 
@@ -335,3 +521,7 @@ class Collector:
         while True:
             await self.run_due_jobs(limit=20)
             await asyncio.sleep(3)
+
+    async def _community_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1 if await self.run_community_job() else 10)

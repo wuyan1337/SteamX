@@ -21,6 +21,13 @@ class Settings:
     friend_friends: float = DAY
     target_bans: float = 6 * HOUR
     friend_bans: float = DAY
+    target_achievements: float = 15 * MIN
+    target_badges: float = 6 * HOUR
+    target_groups: float = DAY
+    target_comments: float = 2 * HOUR
+    target_details: float = 2 * HOUR
+    target_screenshots: float = 6 * HOUR
+    target_reviews: float = 6 * HOUR
     soft_limit: int = 80_000  # 超过后好友降频
     hard_limit: int = 95_000  # 超过后停止深度采集，只保留状态
 

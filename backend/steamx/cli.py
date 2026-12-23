@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import fcntl
 import logging
 import sys
 from datetime import datetime
@@ -11,6 +10,7 @@ from datetime import datetime
 from . import config, db
 from .collector.engine import Collector
 from .steam.api import SteamClient, SteamError
+from .steam.community import CommunityClient
 
 
 def _yes(ok: object) -> str:
@@ -42,7 +42,7 @@ async def amain(args: argparse.Namespace) -> None:
         if args.cmd == "check":
             return await check(client, args.target)
         con = db.connect(cfg.db_path)
-        collector = Collector(con, client, cfg)
+        collector = Collector(con, client, cfg, community=CommunityClient())
         if args.cmd == "add":
             sid = await client.resolve(args.target)
             collector.add_target(sid)
@@ -55,11 +55,7 @@ async def amain(args: argparse.Namespace) -> None:
                 print(f"{r['role']} {'监控中' if r['active'] else '已停止'}：{r['n']}")
             print(f"今日请求（UTC）：{collector.calls_today()}")
         else:
-            with open(cfg.data_dir / "collector.lock", "w") as lock:  # noqa: ASYNC230 启动时一次性打开
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise SystemExit("已有一个采集程序在使用这个数据库") from None
+            with db.exclusive(cfg.data_dir):
                 await collector.run()
     finally:
         await client.close()
@@ -73,9 +69,16 @@ def main() -> None:
     for name in ("check", "add", "remove"):
         sub.add_parser(name).add_argument("target", help="主页链接、自定义名或 SteamID")
     sub.add_parser("status")
-    sub.add_parser("run")
+    sub.add_parser("run", help="只采集，不开网页")
+    serve = sub.add_parser("serve", help="采集 + 网页")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8890)
+    if (args := parser.parse_args()).cmd == "serve":
+        from .web.app import serve as run_server
+
+        return run_server(args.host, args.port)
     try:
-        asyncio.run(amain(parser.parse_args()))
+        asyncio.run(amain(args))
     except* KeyboardInterrupt:
         pass
     except* SteamError as group:
