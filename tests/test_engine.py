@@ -25,6 +25,7 @@ class World:
         self.now = T0
         self.players, self.friends, self.games, self.bans = {}, {}, {}, {}
         self.achieved = False
+        self.key = "k"
         self.private_games = set()
         self.fail = None
         self.requests = 0
@@ -35,7 +36,7 @@ class World:
 
     def __call__(self, req):
         self.requests += 1
-        assert "key" not in req.url.params and req.headers["x-webapi-key"] == "k"
+        assert "key" not in req.url.params and req.headers["x-webapi-key"] == self.key
         if self.fail:
             return self.fail() if callable(self.fail) else self.fail
         q, path = req.url.params, req.url.path

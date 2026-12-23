@@ -8,7 +8,7 @@
     import GameIcon from './GameIcon.vue';
     import Person from './Person.vue';
 
-    const props = defineProps({ steamid: { type: String, default: '' }, kinds: { type: String, default: '' }, targets: Boolean });
+    const props = defineProps({ steamid: { type: String, default: '' }, kinds: { type: String, default: '' }, circle: { type: String, default: '' } });
     const PAGE = 80;
     const rows = ref([]);
     const loading = ref(true);
@@ -20,7 +20,7 @@
         const q = new URLSearchParams({ limit: PAGE, ...extra });
         if (props.steamid) q.set('steamid', props.steamid);
         if (props.kinds) q.set('kinds', props.kinds);
-        if (props.targets) q.set('targets', 'true');
+        if (props.circle) q.set('circle', props.circle);
         return `/events?${q}`;
     };
 
@@ -74,7 +74,7 @@
         return out;
     });
 
-    watch(() => [props.steamid, props.kinds, props.targets], load);
+    watch(() => [props.steamid, props.kinds, props.circle], load);
     let timer;
     onMounted(() => {
         load();

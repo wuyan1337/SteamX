@@ -22,10 +22,11 @@
 <template>
     <div class="flex h-full min-h-0 flex-col">
         <div class="p-3"><Input v-model="search" type="search" placeholder="搜索好友或游戏" aria-label="搜索好友或游戏" /></div>
+        <h2 v-if="store.target" class="truncate px-4 font-semibold">{{ store.reading ? '读取中…' : `${store.target.name} 和他的好友` }}</h2>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-            <p v-if="store.loaded && !groups.length" class="text-muted-foreground px-2 py-6">{{ search ? '没有匹配的人' : '还没有监控任何人' }}</p>
+            <p v-if="store.loaded && !groups.length" class="text-muted-foreground px-2 py-6">{{ search ? '没有匹配的人' : '还没有好友数据' }}</p>
             <section v-for="g in groups" :key="g.key">
-                <h2 class="text-muted-foreground px-2 pt-3 pb-1 font-medium">{{ g.label }} {{ g.people.length }}</h2>
+                <h3 class="text-muted-foreground px-2 pt-3 pb-1 font-medium">{{ g.label }} {{ g.people.length }}</h3>
                 <RouterLink
                     v-for="p in g.people"
                     :key="p.steamid"
@@ -34,7 +35,7 @@
                     active-class="bg-accent">
                     <Person :person="p" />
                     <span class="min-w-0 flex-1">
-                        <span class="block truncate font-medium">{{ p.name }}<span v-if="p.role === 'target'" class="text-muted-foreground ml-1.5 font-normal">目标</span></span>
+                        <span class="block truncate font-medium">{{ p.name }}<span v-if="p.steamid === store.target.steamid" class="text-muted-foreground ml-1.5 font-normal">目标</span></span>
                         <span :class="['block truncate text-xs', statusColor(p)]">{{ statusText(p, store.now) }}</span>
                     </span>
                 </RouterLink>

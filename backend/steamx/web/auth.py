@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import sqlite3
 import time
@@ -10,6 +9,8 @@ from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+
+from ..config import write_secret
 
 COOKIE = "steamx_session"
 TTL = 30 * 86400
@@ -26,10 +27,15 @@ class Auth:
         self.con, self.file = con, data_dir / "initial_password.txt"
         self.fails: list[float] = []
         if not con.execute("SELECT 1 FROM auth").fetchone():
-            password = secrets.token_urlsafe(12)
-            with os.fdopen(os.open(self.file, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-                f.write(password + "\n")
-            con.execute("INSERT INTO auth VALUES (1, ?, 1)", (_hasher.hash(password),))
+            self.reset()
+
+    def reset(self) -> str:
+        """生成新的随机密码并让所有设备退出登录。"""
+        password = secrets.token_hex(8)  # 只有数字和小写字母，方便手抄
+        write_secret(self.file, password)
+        self.con.execute("INSERT OR REPLACE INTO auth VALUES (1, ?, 1)", (_hasher.hash(password),))
+        self.con.execute("DELETE FROM sessions")
+        return password
 
     def _verify(self, password: str) -> bool:
         try:

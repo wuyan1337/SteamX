@@ -17,6 +17,7 @@
         error.value = '';
         try {
             await api('/login', { method: 'POST', body: { password: password.value } });
+            store.typedPassword = password.value;
             await store.check();
             router.replace('/');
         } catch (err) {
@@ -36,7 +37,7 @@
             <Input id="password" v-model="password" type="password" autocomplete="current-password" autofocus required />
             <p v-if="error" role="alert" class="text-destructive mt-2">{{ error }}</p>
             <Button type="submit" class="mt-4 w-full" :disabled="busy">登录</Button>
-            <p class="text-muted-foreground mt-4">首次使用的密码在服务器数据目录的 initial_password.txt 里。</p>
+            <p class="text-muted-foreground mt-4">第一次登录用安装完成时显示的随机密码。忘记密码时，在服务器的 steamx 目录运行：<code class="mt-1 block break-all">docker compose exec steamx steamx reset-password</code></p>
         </form>
     </main>
 </template>

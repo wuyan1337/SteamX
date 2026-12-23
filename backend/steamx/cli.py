@@ -37,6 +37,11 @@ async def check(client: SteamClient, target: str) -> None:
 
 async def amain(args: argparse.Namespace) -> None:
     cfg = config.load()
+    if args.cmd == "reset-password":
+        from .web.auth import Auth
+
+        print(f"新密码：{Auth(db.connect(cfg.db_path), cfg.data_dir).reset()}")
+        return
     client = SteamClient(cfg.api_key)
     try:
         if args.cmd == "check":
@@ -69,6 +74,7 @@ def main() -> None:
     for name in ("check", "add", "remove"):
         sub.add_parser(name).add_argument("target", help="主页链接、自定义名或 SteamID")
     sub.add_parser("status")
+    sub.add_parser("reset-password", help="忘记网页密码时，生成新的随机密码")
     sub.add_parser("run", help="只采集，不开网页")
     serve = sub.add_parser("serve", help="采集 + 网页")
     serve.add_argument("--host", default="127.0.0.1")

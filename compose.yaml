@@ -1,0 +1,21 @@
+name: steamx
+services:
+  steamx:
+    build: .
+    image: steamx
+    restart: unless-stopped
+    ports:
+      # 只监听本机；要从外面访问见 docs/部署教程.md
+      - "127.0.0.1:${STEAMX_PORT:-8890}:8890"
+    environment:
+      STEAM_API_KEY: ${STEAM_API_KEY:-}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  data:

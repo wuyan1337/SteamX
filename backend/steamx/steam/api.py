@@ -54,17 +54,23 @@ class SteamClient:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_call: Callable[[str], None] = lambda _method: None,
     ) -> None:
-        if not api_key:
-            raise InvalidKey("未配置 STEAM_API_KEY")
         self._http = httpx.AsyncClient(
-            base_url=API_BASE, timeout=12, transport=transport, headers={"x-webapi-key": api_key, "User-Agent": "steamx"}
+            base_url=API_BASE, timeout=12, transport=transport, headers={"User-Agent": "steamx"}
         )
+        self.set_key(api_key)
+        self.transport = transport
         self._retries, self._sleep, self.on_call = retries, sleep, on_call
+
+    def set_key(self, api_key: str) -> None:
+        self.has_key = bool(api_key)
+        self._http.headers["x-webapi-key"] = api_key
 
     async def close(self) -> None:
         await self._http.aclose()
 
     async def _call(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        if not self.has_key:
+            raise InvalidKey("还没有填 Steam API Key")
         method = path.split("/")[1]
         for attempt in range(self._retries + 1):
             last = attempt == self._retries
@@ -93,7 +99,7 @@ class SteamClient:
                 raise RateLimited(f"{method}: 被 Steam 限流", retry_after)
             if code in (401, 403):
                 if body is None:
-                    raise InvalidKey("Steam 拒绝了 API Key，请检查 STEAM_API_KEY")
+                    raise InvalidKey("Steam 不接受这个 API Key，请检查是否填对")
                 raise PrivateData(f"{method}: 数据未公开")
             if code == 400 and method == "GetPlayerAchievements":
                 raise NoStats(f"{method}: 没有成就")

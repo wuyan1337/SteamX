@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import sqlite3
@@ -44,6 +45,7 @@ class Collector:
         self.community_paused_until = paused[0] if paused else 0.0
         self.last_poll: float | None = None
         self.error: str | None = None
+        self.wake = asyncio.Event()  # 名单或 Key 有变化时立即采样，不等下一分钟
         if community:
             community.on_call = self._count_call
         client.on_call = self._count_call
@@ -91,6 +93,7 @@ class Collector:
         )
         if old and old["active"] and (role == "friend" or old["role"] == "target"):
             return
+        self.wake.set()
         for kind in (*API_JOBS, *COMMUNITY_JOBS) if role == "target" else FRIEND_JOBS:
             # 目标立即采集；好友按 ID 打散到一个周期内，避免同时到期
             due = now if role == "target" else now + zlib.crc32(f"{kind}{steamid}".encode()) % int(self.cfg.friend_library)
@@ -515,7 +518,12 @@ class Collector:
             except SteamError as exc:
                 self.error = str(exc)
                 log.warning("%s", exc)
-            await asyncio.sleep(max(1.0, self.cfg.presence_interval - (time.monotonic() - started)))
+            await self.idle(max(1.0, self.cfg.presence_interval - (time.monotonic() - started)))
+
+    async def idle(self, seconds: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.wake.wait(), seconds)
+        self.wake.clear()
 
     async def _job_loop(self) -> None:
         while True:

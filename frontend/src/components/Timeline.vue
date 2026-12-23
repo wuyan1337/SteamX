@@ -98,7 +98,7 @@
             </ul>
             <div class="grid grid-cols-[4.5rem_1fr] items-center gap-x-3 sm:grid-cols-[7.5rem_1fr_6.5rem]">
                 <template v-for="row in rows" :key="row.day">
-                    <span class="text-muted-foreground whitespace-nowrap">{{ dayLabel(row.day).split(' ')[0] }}<span class="hidden sm:inline"> {{ dayLabel(row.day).split(' ')[1] }}</span></span>
+                    <span class="text-muted-foreground whitespace-nowrap">{{ dayLabel(row.day).split(' ')[0] }}<span class="ml-1 hidden sm:inline">{{ dayLabel(row.day).split(' ')[1] }}</span></span>
                     <div class="relative h-9 border-b">
                         <button
                             v-for="(s, i) in row.parts"

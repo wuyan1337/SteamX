@@ -1,5 +1,7 @@
 import json
+from dataclasses import replace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from steamx.web.app import create_app
@@ -57,6 +59,52 @@ def test_change_password(web):
     assert web.post("/api/password", json={"old": web.password, "new": "0123456789"}, headers=H).status_code == 200
     assert not (web.dir / "initial_password.txt").exists()
     assert web.get("/api/me").json() == {"ok": True, "initial": False}
+
+
+def test_reset_password_logs_everyone_out(web):
+    login(web)
+    new = Auth(web.collector.con, web.dir).reset()
+    assert web.get("/api/people").status_code == 401
+    assert (web.dir / "initial_password.txt").read_text().strip() == new
+    assert (web.dir / "initial_password.txt").stat().st_mode & 0o777 == 0o600
+    web.password = new
+    login(web)
+
+
+def test_key_is_verified_before_saving(web, world):  # noqa: F811
+    login(web)
+    c = web.collector
+    c.cfg = replace(c.cfg, data_dir=web.dir)
+    c.client.set_key("")
+    world.key = "a" * 32
+    assert web.get("/api/status").json()["key"] is False
+    assert web.post("/api/targets", json={"target": A}, headers=H).status_code in (200, 502)
+    assert web.post("/api/key", json={"key": "abc"}, headers=H).status_code == 400
+    world.fail = httpx.Response(403, text="<html>Forbidden</html>")
+    assert web.post("/api/key", json={"key": "a" * 32}, headers=H).status_code == 400
+    assert not c.cfg.key_path.exists()
+    world.fail = None
+    assert web.post("/api/key", json={"key": "a" * 32}, headers=H).status_code == 200
+    assert c.cfg.key_path.read_text().strip() == "a" * 32 and c.cfg.key_path.stat().st_mode & 0o777 == 0o600
+    assert web.get("/api/status").json()["key"] is True
+    c.cfg = replace(c.cfg, key_from_env=True)
+    assert web.post("/api/key", json={"key": "b" * 32}, headers=H).status_code == 409
+
+
+def test_targets_are_kept_apart(web, world):  # noqa: F811
+    c = web.collector
+    B, X, Y, Z = sid(1), sid(2), sid(3), sid(4)
+    world.friends = {A: [X, Z], B: [Y, Z]}
+    c.add_target(A)
+    c.add_target(B)
+    go(c, world, 1800)
+    login(web)
+    people = {p["steamid"]: sorted(p["targets"]) for p in web.get("/api/people").json()}
+    assert people == {A: [A], B: [B], X: [A], Y: [B], Z: sorted([A, B])}
+    for s in (A, B, X, Y, Z):
+        c._event(s, "online")
+    assert {e["steamid"] for e in web.get(f"/api/events?circle={A}").json()} == {A, X, Z}
+    assert {e["steamid"] for e in web.get(f"/api/events?circle={B}").json()} == {B, Y, Z}
 
 
 def test_data_endpoints(web, world, monkeypatch):  # noqa: F811

@@ -1,7 +1,7 @@
 <script setup>
     import { ExternalLink } from '@lucide/vue';
     import { computed, onMounted, ref, watch } from 'vue';
-    import { useRoute } from 'vue-router';
+    import { useRoute, useRouter } from 'vue-router';
     import EventList from '@/components/EventList.vue';
     import GameIcon from '@/components/GameIcon.vue';
     import Person from '@/components/Person.vue';
@@ -16,6 +16,8 @@
 
     const id = useRoute().params.id;
     const store = useStore();
+    const router = useRouter();
+    const adding = ref(false);
     const profile = ref(null);
     const error = ref('');
     const days = ref(7);
@@ -23,7 +25,7 @@
     const games = ref(null);
     const lists = ref({});
     const tab = ref('timeline');
-    const live = computed(() => store.people.find((p) => p.steamid === id));
+    const live = computed(() => store.everyone.find((p) => p.steamid === id));
     const isTarget = computed(() => profile.value?.role === 'target');
     const tabs = computed(() => [
         { value: 'timeline', label: '时间线' }, { value: 'events', label: '动态' }, { value: 'games', label: '游戏' },
@@ -35,6 +37,14 @@
     const colors = computed(() => {
         const recent = (games.value ?? []).filter((g) => g.last_played).slice(0, 7).map((g) => g.appid).sort((a, b) => a - b);
         return Object.fromEntries(recent.map((appid, i) => [String(appid), `var(--series-${i + 1})`]));
+    });
+    const facts = computed(() => {
+        const p = profile.value;
+        return [
+            p.friends_public === 0 ? '好友列表未公开' : isTarget.value && `${p.friends} 位好友`,
+            p.tracked_since && `从 ${dateTime(p.tracked_since)} 开始记录`,
+            p.playtime_public === 0 && '游戏时长未公开，无法判断隐身游玩'
+        ].filter(Boolean).join(' · ');
     });
     const bans = computed(() => {
         const b = profile.value?.bans;
@@ -64,6 +74,15 @@
             error.value = err.message;
         }
     }
+    const switchTo = () => {
+        store.choose(id);
+        router.push('/');
+    };
+    const watchHim = () => guard(async () => {
+        adding.value = true;
+        await store.addTarget(id).finally(() => (adding.value = false));
+        router.push('/');
+    });
     const loadTimeline = () => guard(async () => (timeline.value = await api(`/profiles/${id}/timeline?days=${days.value}`)));
     watch(days, loadTimeline);
     watch(tab, (t) => {
@@ -81,9 +100,9 @@
     <p v-if="error" role="alert" class="text-destructive mb-4">{{ error }}</p>
     <Skeleton v-if="!profile && !error" class="h-24 w-full" />
     <template v-if="profile">
-        <header class="mb-4 flex items-start gap-4">
+        <header class="mb-4 flex flex-wrap items-start gap-x-4 gap-y-3">
             <Person :person="{ ...profile, status: live?.status }" size="size-16" />
-            <div class="min-w-0 flex-1">
+            <div class="min-w-[min(100%-5rem,15rem)] flex-1">
                 <h1 class="flex flex-wrap items-center gap-2 text-xl font-semibold">
                     <span class="break-all">{{ profile.name ?? id }}</span>
                     <Badge v-if="isTarget" variant="secondary">目标</Badge>
@@ -93,11 +112,11 @@
                 <p v-if="bans" class="text-destructive">{{ bans }}</p>
                 <p v-if="profile.summary" class="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{{ profile.summary }}</p>
                 <p class="text-muted-foreground mt-1">
-                    {{ profile.friends_public === 0 ? '好友列表未公开' : isTarget ? `${profile.friends} 位好友` : '' }}
-                    <template v-if="profile.tracked_since"> · 从 {{ dateTime(profile.tracked_since) }} 开始记录</template>
-                    <template v-if="profile.playtime_public === 0"> · 游戏时长未公开，无法判断隐身游玩</template>
+                    {{ facts }}
                 </p>
             </div>
+            <Button v-if="!isTarget" variant="outline" size="sm" :disabled="adding" @click="watchHim">设为目标</Button>
+            <Button v-else-if="store.target?.steamid !== id" variant="outline" size="sm" @click="switchTo">切换到他</Button>
             <Button as="a" variant="outline" size="sm" :href="`https://steamcommunity.com/profiles/${id}`" target="_blank" rel="noreferrer"><ExternalLink />Steam 主页</Button>
         </header>
 

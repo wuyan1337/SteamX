@@ -1,8 +1,8 @@
-"""配置：环境变量优先，其次读取工作目录的 .env。"""
+"""配置：环境变量优先，其次工作目录的 .env。Steam Key 也可以在网页里填，存在数据目录。"""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 MIN, HOUR, DAY = 60, 3600, 86400
@@ -11,6 +11,7 @@ MIN, HOUR, DAY = 60, 3600, 86400
 @dataclass(frozen=True)
 class Settings:
     api_key: str = ""
+    key_from_env: bool = False
     data_dir: Path = Path("data")
     presence_interval: float = 60
     target_library: float = 10 * MIN
@@ -35,6 +36,19 @@ class Settings:
     def db_path(self) -> Path:
         return self.data_dir / "steamx.sqlite3"
 
+    @property
+    def key_path(self) -> Path:
+        return self.data_dir / "steam_api_key"
+
+
+def write_secret(path: Path, text: str) -> None:
+    """先写临时文件再替换，权限始终是 600。"""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    with os.fdopen(os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "w") as f:
+        f.write(text + "\n")
+    tmp.replace(path)
+
 
 def _dotenv(path: Path) -> dict[str, str]:
     if not path.is_file():
@@ -52,4 +66,7 @@ def _dotenv(path: Path) -> dict[str, str]:
 
 def load() -> Settings:
     env = {**_dotenv(Path(".env")), **os.environ}
-    return Settings(api_key=env.get("STEAM_API_KEY", ""), data_dir=Path(env.get("STEAMX_DATA_DIR", "data")))
+    cfg = Settings(api_key=env.get("STEAM_API_KEY", ""), data_dir=Path(env.get("STEAMX_DATA_DIR") or "data"))
+    if cfg.api_key:
+        return replace(cfg, key_from_env=True)
+    return replace(cfg, api_key=cfg.key_path.read_text().strip()) if cfg.key_path.is_file() else cfg

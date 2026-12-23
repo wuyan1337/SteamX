@@ -15,6 +15,7 @@ const router = createRouter({
         { path: '/people', name: 'people', component: () => import('./views/People.vue') },
         { path: '/u/:id', name: 'profile', component: () => import('./views/Profile.vue') },
         { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
+        { path: '/setup', name: 'setup', component: () => import('./views/Setup.vue') },
         { path: '/login', name: 'login', component: () => import('./views/Login.vue') },
         { path: '/:rest(.*)', redirect: '/' }
     ],

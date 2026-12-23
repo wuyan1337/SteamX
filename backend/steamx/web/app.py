@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -18,10 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from .. import config, db
 from ..analysis.store import hidden_play, partners, presence
 from ..collector.engine import Collector
-from ..steam.api import SteamClient, SteamError, TargetNotFound
+from ..steam.api import InvalidKey, SteamClient, SteamError, TargetNotFound
 from ..steam.community import CommunityClient
 from .auth import COOKIE, TTL, Auth
 
+PROBE_ID = "76561197960287930"  # Steam 文档里的示例账号，只用来验证 Key
 log = logging.getLogger(__name__)
 CSP = ("default-src 'self'; img-src 'self' data: https://*.steamstatic.com https://images.steamusercontent.com; "
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
@@ -37,7 +39,7 @@ async def supervise(collector: Collector) -> None:
             exc = group.exceptions[0]
             collector.error = str(exc) if isinstance(exc, SteamError) else f"内部错误 {type(exc).__name__}"
             log.error("采集停止：%s", collector.error, exc_info=None if isinstance(exc, SteamError) else exc)
-        await asyncio.sleep(60)
+        await collector.idle(60)
 
 
 def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST) -> FastAPI:
@@ -114,7 +116,13 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
 
     @app.get("/api/people")
     async def people() -> list[dict[str, Any]]:
-        """名单和当前状态。超过 3 分钟没有新采样就是未知。"""
+        """名单和当前状态，targets 是此人属于哪些目标（目标包含自己）。超过 3 分钟没有新采样就是未知。"""
+        belongs: dict[str, list[str]] = {}
+        for r in con.execute(
+            """SELECT steamid AS target, steamid FROM profiles WHERE role = 'target'
+               UNION SELECT e.steamid, e.friend FROM friend_edges e JOIN profiles t ON t.steamid = e.steamid
+               WHERE t.role = 'target' AND e.removed_at IS NULL"""):
+            belongs.setdefault(r["steamid"], []).append(r["target"])
         fresh = time.time() - max(180, 2.5 * collector.cfg.presence_interval)
         rows = con.execute(
             """SELECT p.steamid, p.role, p.name, p.avatar, p.visibility, p.level, p.last_seen_active, g.icon,
@@ -134,18 +142,19 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
                         "game": r["game_name"] if status == "game" else None, "appid": r["game_id"] if status == "game" else None,
                         "icon": r["icon"] if status == "game" else None,
                         "since": (r["game_since"] if status == "game" else r["started_at"]) if known else None,
-                        "last_active": r["last_seen_active"]})
+                        "last_active": r["last_seen_active"], "targets": belongs.get(r["steamid"], [])})
         return out
 
     @app.get("/api/events")
-    async def events(steamid: str | None = None, kinds: str | None = None, targets: bool = False,
+    async def events(steamid: str | None = None, kinds: str | None = None, circle: str | None = None,
                      before: int | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 80) -> list[dict[str, Any]]:
         where, args = ["1"], []
         if steamid:
             where.append("e.steamid = ?")
             args.append(steamid)
-        if targets:
-            where.append("p.role = 'target'")
+        if circle:  # 某个目标和他现在的好友
+            where.append("(e.steamid = ? OR e.steamid IN (SELECT friend FROM friend_edges WHERE steamid = ? AND removed_at IS NULL))")
+            args += [circle, circle]
         if kinds:
             names = kinds.split(",")
             where.append(f"e.kind IN ({','.join('?' * len(names))})")
@@ -245,6 +254,29 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
                ORDER BY e.removed_at IS NOT NULL, e.since DESC""", (steamid,))]
 
     # ---- 管理 ----
+    @app.post("/api/key")
+    async def set_key(key: Annotated[str, Body(embed=True, max_length=100)]) -> dict[str, bool]:
+        """先向 Steam 验证，通过才保存。"""
+        key = key.strip()
+        if collector.cfg.key_from_env:
+            raise HTTPException(409, "Key 写在 .env 里，请到那里修改")
+        if not re.fullmatch(r"[0-9A-Fa-f]{32}", key):
+            raise HTTPException(400, "Steam API Key 应该是 32 位的数字和字母")
+        probe = SteamClient(key, transport=collector.client.transport)
+        try:
+            await probe.summaries([PROBE_ID])
+        except InvalidKey as exc:
+            raise HTTPException(400, str(exc)) from None
+        except SteamError as exc:
+            raise HTTPException(502, f"暂时无法向 Steam 验证：{exc}") from None
+        finally:
+            await probe.close()
+        config.write_secret(collector.cfg.key_path, key)
+        collector.client.set_key(key)
+        collector.error = None
+        collector.wake.set()
+        return {"ok": True}
+
     @app.post("/api/targets")
     async def add_target(target: Annotated[str, Body(embed=True, max_length=200)]) -> dict[str, str]:
         try:
@@ -267,7 +299,8 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
     async def status() -> dict[str, Any]:
         now = time.time()
         return {
-            "now": now, "last_poll": collector.last_poll, "error": collector.error,
+            "now": now, "last_poll": collector.last_poll, "error": collector.error if collector.client.has_key else None,
+            "key": collector.client.has_key, "key_from_env": collector.cfg.key_from_env,
             "calls": collector.calls_today(), "soft_limit": collector.cfg.soft_limit, "hard_limit": collector.cfg.hard_limit,
             "paused_until": collector.paused_until if collector.paused_until > now else None,
             "community_paused_until": collector.community_paused_until if collector.community_paused_until > now else None,

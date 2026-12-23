@@ -1,14 +1,16 @@
 <script setup>
     import { Activity, Settings, TriangleAlert, Users } from '@lucide/vue';
     import { computed, onMounted, onUnmounted, watch } from 'vue';
-    import { useRoute } from 'vue-router';
+    import { useRoute, useRouter } from 'vue-router';
     import FriendsBar from '@/components/FriendsBar.vue';
+    import TargetSwitcher from '@/components/TargetSwitcher.vue';
     import { Toaster } from '@/components/ui/sonner';
     import { ago } from '@/lib/format';
     import { useStore } from '@/store';
 
     const store = useStore();
     const route = useRoute();
+    const router = useRouter();
     const NAV = [['/', '动态', Activity], ['/people', '好友', Users], ['/settings', '设置', Settings]];
 
     /** 只有采集真的有问题时才提示。 */
@@ -24,16 +26,23 @@
     });
 
     watch(() => store.user, (ok) => ok && store.refresh(), { immediate: true });
+    // 没有 Key 或目标时先走引导，完成后自动进首页
+    watch(() => [store.needsSetup, store.loaded, route.name], () => {
+        if (!store.user || !store.loaded || route.name === 'login') return;
+        if (store.needsSetup && !['setup', 'settings'].includes(route.name)) router.replace('/setup');
+        else if (!store.needsSetup && route.name === 'setup') router.replace('/');
+    });
     let timer;
     onMounted(() => (timer = setInterval(() => document.hidden || store.refresh(), 30000)));
     onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-    <RouterView v-if="route.name === 'login' || !store.user" />
+    <RouterView v-if="['login', 'setup'].includes(route.name) || !store.user" />
     <div v-else class="flex min-h-dvh">
-        <nav aria-label="主导航" class="bg-sidebar fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:h-dvh md:w-44 md:shrink-0 md:flex-col md:gap-1 md:border-t-0 md:border-r md:p-3">
+        <nav aria-label="主导航" class="bg-sidebar fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:h-dvh md:w-56 md:shrink-0 md:flex-col md:gap-1 md:border-t-0 md:border-r md:p-3">
             <span class="hidden items-center gap-2 px-2 pt-1 pb-4 text-lg font-semibold md:flex"><img src="/favicon.svg" alt="" class="size-6" />SteamX</span>
+            <TargetSwitcher class="mb-3 hidden md:block" />
             <RouterLink
                 v-for="[to, text, icon] in NAV"
                 :key="to"
@@ -45,10 +54,11 @@
         </nav>
         <main class="min-w-0 flex-1 px-4 pt-4 pb-24 md:px-6 md:pb-8">
             <div class="mx-auto max-w-4xl">
+                <TargetSwitcher class="mb-4 md:hidden" />
                 <p v-if="problem" role="alert" class="text-warn mb-4 flex items-center gap-2 rounded-md border border-current px-3 py-2">
                     <TriangleAlert class="size-4 shrink-0" aria-hidden="true" />{{ problem }}
                 </p>
-                <RouterView :key="route.name === 'profile' ? route.params.id : route.name" />
+                <RouterView :key="route.name === 'profile' ? route.params.id : route.name === 'settings' ? 'settings' : `${route.name}-${store.target?.steamid}`" />
             </div>
         </main>
         <aside aria-label="好友状态" class="bg-sidebar sticky top-0 hidden h-dvh w-72 shrink-0 border-l lg:block"><FriendsBar /></aside>
