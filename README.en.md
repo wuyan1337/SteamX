@@ -11,7 +11,7 @@ Records what a Steam user and their friends play, when, for how long, and who th
 - **Played with**: based on shared lobby, server, and start/stop times, rated “Very likely”, “Likely” or “Weak”.
 - **Friend graph**: see which friends know each other, and add notes and tags to people.
 - **Stats**: daily playtime over 7, 30 or 90 days, most played games, comparison with friends.
-- **External data**: FACEIT, Leetify and SteamLadder with your own keys, plus links to other sites.
+- **Other sites**: one-click links to CSRep, CSStats, Leetify, FACEIT Finder and more.
 
 Screenshots use made-up data.
 

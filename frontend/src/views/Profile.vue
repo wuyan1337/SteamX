@@ -40,7 +40,7 @@
         { value: 'events', label: t('动态') }, { value: 'timeline', label: t('时间线') }, { value: 'games', label: t('游戏') },
         { value: 'partners', label: t('和谁玩') }, ...(isTarget.value ? [] : [{ value: 'friends', label: t('好友') }]),
         ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }] : []), { value: 'items', label: t('社区') }] : []),
-        { value: 'external', label: t('外部信息') }
+        { value: 'external', label: t('其他网站') }
     ].map((x) => ({ ...x, label: t(x.label) })));
 
     const colors = computed(() => gameColors(profile.value?.palette));

@@ -1,6 +1,6 @@
 ---
 name: steamx-dev
-description: 开发 SteamX 时使用：加采集项、外部来源、页面或文案，跑检查，看界面效果，发布到本机实例。
+description: 开发 SteamX 时使用：加采集项、页面或文案，跑检查，看界面效果，发布到本机实例。
 ---
 
 # SteamX 开发
@@ -19,9 +19,6 @@ description: 开发 SteamX 时使用：加采集项、外部来源、页面或�
 3. 列表类内容用 `_sync_items`：首次只作基线，连续两次完整读取都没有才算消失。
 4. 在 `frontend/src/lib/events.js` 的 `describe` 加文案。
 5. 测试覆盖：正常、未公开、请求失败、变化。再看一天的请求量是否超出额度。
-
-## 加一个外部来源
-写在 `backend/steamx/providers.py`。先查条款：能否缓存、多久、是否要署名。没有公开接口的网站只在 `ExternalInfo.vue` 放链接。
 
 ## 界面
 - 所有文案写 `t('中文')`，英文放 `frontend/src/locales/en.json`。

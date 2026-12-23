@@ -152,6 +152,7 @@ MIGRATIONS = [
         PRIMARY KEY (steamid, at)
     ) WITHOUT ROWID;
     """,
+    "ALTER TABLE profiles ADD COLUMN cs2 TEXT;",
 ]
 
 

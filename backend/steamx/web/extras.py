@@ -1,4 +1,4 @@
-"""统计、关系图、备注、外部信息、数据管理接口。"""
+"""统计、关系图、备注、数据管理接口。"""
 from __future__ import annotations
 
 import asyncio
@@ -22,10 +22,8 @@ from .. import maintenance
 from ..analysis.relations import mutual_edges
 from ..analysis.stats import play_stats, ranking
 from ..collector.engine import Collector
-from ..providers import PROVIDERS, BadKey, ProviderError, Providers
 
 log = logging.getLogger(__name__)
-Source = Literal["faceit", "leetify", "steamladder"]
 
 
 async def maintain(collector: Collector) -> None:
@@ -45,7 +43,7 @@ async def maintain(collector: Collector) -> None:
         await asyncio.sleep(3600)
 
 
-def register(app: FastAPI, collector: Collector, providers: Providers, profile_or_404: Callable[[str], Any],
+def register(app: FastAPI, collector: Collector, profile_or_404: Callable[[str], Any],
              partners: Callable[[str], list[dict[str, Any]]]) -> None:
     con, cfg = collector.con, collector.cfg
 
@@ -75,34 +73,6 @@ def register(app: FastAPI, collector: Collector, providers: Providers, profile_o
         clean = list(dict.fromkeys(t.strip() for t in tags if t.strip()))
         con.execute("UPDATE profiles SET note = ?, tags = ? WHERE steamid = ?", (note.strip(), json.dumps(clean, ensure_ascii=False), steamid))
         return {"ok": True}
-
-    # ---- 外部信息 ----
-    @app.get("/api/external")
-    async def external_sources() -> dict[str, bool]:
-        return {s: s in providers.keys for s in PROVIDERS}
-
-    @app.put("/api/external/{source}")
-    async def external_key(source: Source, key: Annotated[str, Body(embed=True, max_length=300)]) -> dict[str, bool]:
-        key = key.strip()
-        if not key.isascii() or any(c.isspace() or not c.isprintable() for c in key):
-            raise HTTPException(400, "Key 里有不该出现的字符")
-        try:
-            await providers.set_key(source, key)
-        except BadKey as exc:
-            raise HTTPException(400, str(exc)) from None
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from None
-        return {"ok": True}
-
-    @app.get("/api/profiles/{steamid}/external/{source}")
-    async def external(steamid: str, source: Source) -> dict[str, Any]:
-        profile_or_404(steamid)
-        if source not in providers.keys:
-            raise HTTPException(409, "还没有填这家的 Key")
-        try:
-            return await providers.lookup(source, steamid)
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from None
 
     # ---- 数据管理 ----
     @app.get("/api/data")

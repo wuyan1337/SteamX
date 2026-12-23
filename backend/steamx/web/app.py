@@ -20,7 +20,6 @@ from .. import config, db
 from ..analysis.stats import play_stats
 from ..analysis.store import hidden_play, partners, presence
 from ..collector.engine import Collector
-from ..providers import Providers
 from ..steam.api import InvalidKey, SteamClient, SteamError, TargetNotFound
 from ..steam.community import CommunityClient
 from . import extras
@@ -45,8 +44,7 @@ async def supervise(collector: Collector) -> None:
         await collector.idle(60)
 
 
-def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST,
-               providers: Providers | None = None) -> FastAPI:
+def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST) -> FastAPI:
     con = collector.con
     recent: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
@@ -248,10 +246,16 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
 
     @app.get("/api/profiles/{steamid}/cs2")
     async def cs2(steamid: str) -> dict[str, Any]:
-        profile_or_404(steamid)
+        raw = json.loads(profile_or_404(steamid)["cs2"] or "{}")
         row = con.execute("SELECT at, stats FROM cs2_log WHERE steamid = ? ORDER BY at DESC LIMIT 1", (steamid,)).fetchone()
         recent = con.execute("SELECT id, at, data FROM events WHERE steamid = ? AND kind = 'cs2' ORDER BY at DESC LIMIT 100", (steamid,))
-        return {"at": row["at"] if row else None, "total": json.loads(row["stats"]) if row else None,
+        weapons = [{"id": w, "kills": n, "shots": raw[f"total_shots_{w}"], "hits": raw.get(f"total_hits_{w}", 0)}
+                   for k, n in raw.items() if (w := k.removeprefix("total_kills_")) != k and n and f"total_shots_{w}" in raw]
+        maps = [{"id": m, "rounds": n, "wins": raw.get(f"total_wins_map_{m}", 0)}
+                for k, n in raw.items() if (m := k.removeprefix("total_rounds_map_")) != k and n]
+        last = {k: raw.get(f"last_match_{k}", 0) for k in ("kills", "deaths", "mvps", "damage", "rounds", "wins")}
+        return {"weapons": sorted(weapons, key=lambda w: -w["kills"])[:10], "maps": sorted(maps, key=lambda m: -m["rounds"])[:10],
+                "last": last if last["rounds"] else None, "at": row["at"] if row else None, "total": json.loads(row["stats"]) if row else None,
                 "recent": [{"id": r["id"], "at": r["at"], **json.loads(r["data"])} for r in recent]}
 
     @app.get("/api/profiles/{steamid}/items")
@@ -344,7 +348,7 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
                    JOIN profiles USING (steamid) WHERE active GROUP BY kind""")],
         }
 
-    extras.register(app, collector, providers or Providers(collector.cfg.data_dir / "external_keys.json"), profile_or_404, together)
+    extras.register(app, collector, profile_or_404, together)
 
     # ---- 前端 ----
     if dist.is_dir():

@@ -107,6 +107,10 @@ events += [
 ]
 con.execute("INSERT INTO cs2_log VALUES (?, ?, ?)", (A, NOW, json.dumps({**CS2, "kills": 17737, "deaths": 13363, "headshots": 8900, "mvps": 4735,
                                                                           "matches": 959, "match_wins": 574})))
+con.execute("UPDATE profiles SET cs2 = ? WHERE steamid = ?", (json.dumps({
+    "last_match_rounds": 15, "last_match_wins": 9, "last_match_kills": 18, "last_match_deaths": 11, "last_match_mvps": 4, "last_match_damage": 2140,
+    **{f"total_{k}_{w}": n // d for w, n in (("ak47", 3231), ("awp", 2572), ("m4a1", 2260), ("deagle", 1063)) for k, d in (("kills", 1), ("shots", .1), ("hits", .4))},
+    **{f"total_{k}_map_{m}": n // d for m, n in (("de_dust2", 3360), ("de_inferno", 2029), ("de_nuke", 471)) for k, d in (("rounds", 1), ("wins", 2))}}), A))
 con.execute("UPDATE profiles SET look = ? WHERE steamid = ?", (json.dumps({"profile_background": {"name": "Classroom"}, "avatar_frame": {"name": "粉红猫掌"},
                                                                           "showcases": [{"type": 13}, {"type": 6}]}), A))
 for e in sorted(events, key=lambda e: e[2]):

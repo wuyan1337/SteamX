@@ -9,6 +9,18 @@
     const props = defineProps({ steamid: { type: String, required: true } });
     const data = ref(null);
     const error = ref('');
+    const WEAPONS = {
+        ak47: 'AK-47', m4a1: 'M4A4 / M4A1-S', awp: 'AWP', ssg08: 'SSG 08', deagle: 'Desert Eagle', glock: 'Glock-18', hkp2000: 'USP-S / P2000', p250: 'P250',
+        fiveseven: 'Five-SeveN', tec9: 'Tec-9', elite: 'Dual Berettas', famas: 'FAMAS', galilar: 'Galil AR', aug: 'AUG', sg556: 'SG 553', scar20: 'SCAR-20', g3sg1: 'G3SG1',
+        mac10: 'MAC-10', mp7: 'MP7', mp9: 'MP9', ump45: 'UMP-45', p90: 'P90', bizon: 'PP-Bizon', nova: 'Nova', xm1014: 'XM1014', mag7: 'MAG-7', sawedoff: 'Sawed-Off',
+        m249: 'M249', negev: 'Negev', taser: 'Zeus x27'
+    };
+    const MAPS = { de_dust2: 'Dust II', de_cbble: 'Cobblestone', de_stmarc: 'St. Marc', de_dust: 'Dust' };
+    const mapName = (id) => MAPS[id] ?? id.replace(/^[a-z]+_/, '').replace(/^./, (c) => c.toUpperCase());
+    const last = computed(() => {
+        const m = data.value.last;
+        return [t('{k} 杀 {d} 死', { k: m.kills, d: m.deaths }), t('{n} 回合赢 {w} 回合', { n: m.rounds, w: m.wins }), `MVP ${m.mvps}`, t('伤害 {n}', { n: m.damage.toLocaleString() })].join(' · ');
+    });
     const percent = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}%` : '—');
     const kd = (s) => (s.deaths ? (s.kills / s.deaths).toFixed(2) : '—');
     const totals = computed(() => {
@@ -37,9 +49,9 @@
         <dl class="my-4 grid grid-cols-3 gap-x-4 gap-y-3 border-b pb-4 sm:grid-cols-6">
             <div v-for="[label, value] in totals" :key="label"><dt class="text-muted-foreground">{{ label }}</dt><dd class="text-xl font-semibold tabular-nums">{{ value }}</dd></div>
         </dl>
-        <h2 class="mb-1 font-semibold">{{ t('最近新增') }}</h2>
-        <p v-if="!data.recent.length" class="text-muted-foreground py-3">{{ t('还没有新的战绩。') }}</p>
-        <table v-else class="w-full tabular-nums">
+        <p v-if="data.last" class="mb-6"><span class="mr-3 font-semibold">{{ t('最近一场') }}</span>{{ last }}</p>
+        <h2 v-if="data.recent.length" class="mb-1 font-semibold">{{ t('最近新增') }}</h2>
+        <table v-if="data.recent.length" class="mb-6 w-full tabular-nums">
             <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium">{{ t('时间') }}</th><th class="text-right font-medium">{{ t('比赛') }}</th><th class="text-right font-medium">{{ t('击杀') }}</th><th class="text-right font-medium">{{ t('死亡') }}</th><th class="hidden text-right font-medium sm:table-cell">{{ t('爆头率') }}</th><th class="text-right font-medium">MVP</th></tr></thead>
             <tbody>
                 <tr v-for="r in data.recent" :key="r.id" class="border-b last:border-b-0">
@@ -50,5 +62,21 @@
                 </tr>
             </tbody>
         </table>
+        <div class="grid gap-x-10 gap-y-6 sm:grid-cols-2">
+            <section v-if="data.weapons.length">
+                <h2 class="mb-1 font-semibold">{{ t('常用武器') }}</h2>
+                <table class="w-full tabular-nums">
+                    <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium">{{ t('武器') }}</th><th class="text-right font-medium">{{ t('击杀') }}</th><th class="text-right font-medium">{{ t('命中率') }}</th></tr></thead>
+                    <tbody><tr v-for="w in data.weapons" :key="w.id" class="border-b last:border-b-0"><td class="py-2">{{ WEAPONS[w.id] ?? w.id }}</td><td class="text-right">{{ w.kills.toLocaleString() }}</td><td class="text-right">{{ percent(w.hits, w.shots) }}</td></tr></tbody>
+                </table>
+            </section>
+            <section v-if="data.maps.length">
+                <h2 class="mb-1 font-semibold">{{ t('常玩地图') }}</h2>
+                <table class="w-full tabular-nums">
+                    <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium">{{ t('地图') }}</th><th class="text-right font-medium">{{ t('回合') }}</th><th class="text-right font-medium">{{ t('回合胜率') }}</th></tr></thead>
+                    <tbody><tr v-for="m in data.maps" :key="m.id" class="border-b last:border-b-0"><td class="py-2">{{ mapName(m.id) }}</td><td class="text-right">{{ m.rounds.toLocaleString() }}</td><td class="text-right">{{ percent(m.wins, m.rounds) }}</td></tr></tbody>
+                </table>
+            </section>
+        </div>
     </template>
 </template>

@@ -135,6 +135,12 @@ def test_data_endpoints(web, world, monkeypatch):  # noqa: F811
     p = web.get(base + "/partners").json()[0]
     assert p["steamid"] == B and p["tier"] == "likely" and p["seconds"] > 3600
     assert web.get(base + "/friends").json()[0]["name"] == B[-4:]
+    c.con.execute("UPDATE profiles SET cs2 = ? WHERE steamid = ?", (json.dumps({
+        "total_kills_ak47": 5, "total_shots_ak47": 50, "total_hits_ak47": 10, "total_kills_headshot": 3,
+        "total_rounds_map_de_dust2": 9, "total_wins_map_de_dust2": 4, "last_match_rounds": 15, "last_match_kills": 8}), A))
+    cs2 = web.get(base + "/cs2").json()
+    assert cs2["weapons"] == [{"id": "ak47", "kills": 5, "shots": 50, "hits": 10}] and cs2["maps"] == [{"id": "de_dust2", "rounds": 9, "wins": 4}]
+    assert (cs2["last"]["kills"], cs2["recent"]) == (8, [])
     got = web.get(base + "/achievements").json()
     assert got["items"][0]["name"] == "First" and got["total"] == len(got["items"])
     c.con.executemany("INSERT INTO achievements VALUES (?, 1, ?, 'n', '', 7)", [(A, f"x{i}") for i in range(250)])

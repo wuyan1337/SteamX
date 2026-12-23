@@ -1,15 +1,12 @@
-"""关系图、统计、备份、外部信息。"""
-import json
+"""关系图、统计、备份。"""
 import sqlite3
 from dataclasses import replace
 from zoneinfo import ZoneInfo
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from steamx import db, maintenance
 from steamx.analysis.stats import play_stats, ranking
-from steamx.providers import Providers
 from steamx.web.app import create_app
 from steamx.web.auth import Auth
 from test_engine import A, go, make, sid, world  # noqa: F401
@@ -22,22 +19,8 @@ def web(world, tmp_path):  # noqa: F811
     c = make(world)
     c.cfg = replace(c.cfg, data_dir=tmp_path)
 
-    def outside(req):
-        world.outside.append(req)
-        if "bad" in str(req.headers):
-            return httpx.Response(401, json={})
-        if "leetify" in req.url.host:
-            return httpx.Response(200, json={"name": "x", "ranks": {"premier": 19309, "faceit": None}, "rating": {"aim": 60.2}, "winrate": 0.6})
-        if req.url.path.endswith("/stats/cs2"):
-            return httpx.Response(200, json={"lifetime": {"Matches": "10", "Recent Results": ["1"]}})
-        if "faceit" in req.url.host and req.url.params["game"] == "cs2":
-            return httpx.Response(200, json={"player_id": "p", "nickname": "n", "games": {"cs2": {"skill_level": 9, "faceit_elo": 1800}}})
-        return httpx.Response(404, json={})
-
-    world.outside = []
-    providers = Providers(tmp_path / "external_keys.json", httpx.MockTransport(outside))
     auth = Auth(c.con, tmp_path)
-    client = TestClient(create_app(c, auth, collect=False, dist=tmp_path / "none", providers=providers))
+    client = TestClient(create_app(c, auth, collect=False, dist=tmp_path / "none"))
     client.collector, client.dir = c, tmp_path
     pw = (tmp_path / "initial_password.txt").read_text().strip()
     assert client.post("/api/login", json={"password": pw}, headers=H).status_code == 200
@@ -89,27 +72,6 @@ def test_backup_prune_and_export(web, world, tmp_path):  # noqa: F811
     assert web.put("/api/data", json={"retention_days": 90}, headers=H).status_code == 200
     assert web.put("/api/data", json={"retention_days": 5}, headers=H).status_code == 422
     assert web.get("/api/data").json()["retention_days"] == 90
-
-
-def test_external_sources(web, world):  # noqa: F811
-    web.collector.add_target(A)
-    url = f"/api/profiles/{A}/external/"
-    assert web.get(url + "leetify").status_code == 409
-    assert web.put("/api/external/leetify", json={"key": "bad"}, headers=H).status_code == 400
-    for s in ("leetify", "faceit", "steamladder"):
-        assert web.put(f"/api/external/{s}", json={"key": "good"}, headers=H).status_code == 200
-    assert (web.dir / "external_keys.json").stat().st_mode & 0o777 == 0o600
-    got = web.get(url + "leetify").json()
-    assert got["ranks"] == {"premier": 19309} and got["rating"] == {"aim": 60.2}
-    n = len(world.outside)
-    web.get(url + "leetify")
-    assert len(world.outside) == n  # 有效期内不重复请求
-    got = web.get(url + "faceit").json()
-    assert (got["skill_level"], got["faceit_elo"], got["stats"]) == (9, 1800, {"Matches": "10"})
-    assert web.get(url + "steamladder").json()["found"] is False
-    assert "good" not in web.get("/api/external").text
-    assert web.put("/api/external/faceit", json={"key": ""}, headers=H).status_code == 200
-    assert "faceit" not in json.loads((web.dir / "external_keys.json").read_text())
 
 
 def test_notes_and_event_paging(web, world):  # noqa: F811

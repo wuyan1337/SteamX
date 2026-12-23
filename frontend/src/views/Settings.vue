@@ -6,7 +6,6 @@
     import ChangePassword from '@/components/ChangePassword.vue';
     import SteamKey from '@/components/SteamKey.vue';
     import DataSettings from '@/components/DataSettings.vue';
-    import ExternalKeys from '@/components/ExternalKeys.vue';
     import Person from '@/components/Person.vue';
     import { Button } from '@/components/ui/button';
     import { api } from '@/lib/api';
@@ -20,7 +19,7 @@
     const adding = useRoute().query.add === '1';
     const editingKey = ref(false);
     const removing = ref('');
-    const JOBS = {
+    const JOBS = { cs2: 'CS2 战绩', wishlist: '愿望单', look: '主页装扮',
         library: '游戏时长', friends: '好友列表', bans: '封禁', achievements: '成就', badges: '等级徽章', groups: '群组',
         details: '个人简介', comments: '评论', screenshots: '截图', reviews: '评测', group_names: '群组名称', aliases: '曾用名', artworks: '作品', guides: '指南'
     };
@@ -99,7 +98,6 @@
                 </tbody>
             </table></details>
         </section>
-        <ExternalKeys />
         <DataSettings />
         <section>
             <h2 class="mb-3 text-base font-semibold">{{ t('语言') }}</h2>

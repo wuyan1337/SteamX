@@ -314,6 +314,8 @@ class Collector:
         with transaction(self.con):
             if not self._exists(steamid):
                 return
+            detail = {k: v for k, v in raw.items() if k.startswith(("total_", "last_match_"))}
+            self.con.execute("UPDATE profiles SET cs2 = ? WHERE steamid = ?", (json.dumps(detail), steamid))
             prev = self.con.execute("SELECT at, stats FROM cs2_log WHERE steamid = ? ORDER BY at DESC LIMIT 1", (steamid,)).fetchone()
             old = json.loads(prev["stats"]) if prev else None
             if old == new:
