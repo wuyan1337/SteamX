@@ -135,7 +135,12 @@ def test_data_endpoints(web, world, monkeypatch):  # noqa: F811
     p = web.get(base + "/partners").json()[0]
     assert p["steamid"] == B and p["tier"] == "likely" and p["seconds"] > 3600
     assert web.get(base + "/friends").json()[0]["name"] == B[-4:]
-    assert web.get(base + "/achievements").json()[0]["name"] == "First"
+    got = web.get(base + "/achievements").json()
+    assert got["items"][0]["name"] == "First" and got["total"] == len(got["items"])
+    c.con.executemany("INSERT INTO achievements VALUES (?, 1, ?, 'n', '', 7)", [(A, f"x{i}") for i in range(250)])
+    pages = [web.get(base + f"/achievements?page={n}").json() for n in (1, 2, 3)]
+    assert [len(p["items"]) for p in pages] == [200, pages[0]["total"] - 200, 0]
+    assert len({(a["appid"], a["api"]) for p in pages for a in p["items"]}) == pages[0]["total"]
     assert web.get(base + "/items").json() == []
     assert web.get("/api/status").json()["calls"] > 0
     assert web.get("/api/profiles/1").status_code == 404

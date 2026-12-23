@@ -234,11 +234,15 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
                ORDER BY l.last_played DESC, l.minutes DESC""", (steamid,))]
 
     @app.get("/api/profiles/{steamid}/achievements")
-    async def achievements(steamid: str, limit: Annotated[int, Query(ge=1, le=1000)] = 200) -> list[dict[str, Any]]:
+    async def achievements(steamid: str, page: Annotated[int, Query(ge=1, le=10000)] = 1) -> dict[str, Any]:
+        """一页 200 个，新的在前。"""
         profile_or_404(steamid)
-        return [dict(r) for r in con.execute(
-            """SELECT a.appid, a.name, a.description, a.unlocked_at, g.name AS game, g.icon FROM achievements a
-               LEFT JOIN games g USING (appid) WHERE a.steamid = ? ORDER BY a.unlocked_at DESC LIMIT ?""", (steamid, limit))]
+        rows = con.execute(
+            """SELECT a.appid, a.api, a.name, a.description, a.unlocked_at, g.name AS game, g.icon FROM achievements a
+               LEFT JOIN games g USING (appid) WHERE a.steamid = ? ORDER BY a.unlocked_at DESC, a.appid, a.api LIMIT 200 OFFSET ?""",
+            (steamid, (page - 1) * 200))
+        return {"total": con.execute("SELECT COUNT(*) FROM achievements WHERE steamid = ?", (steamid,)).fetchone()[0],
+                "items": [dict(r) for r in rows]}
 
     @app.get("/api/profiles/{steamid}/items")
     async def items(steamid: str) -> list[dict[str, Any]]:

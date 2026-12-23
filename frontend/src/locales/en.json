@@ -68,8 +68,6 @@
     "公开": "Public",
     "公开了好友列表": "Made the friend list public",
     "公开了游戏时长": "Made playtime public",
-    "共 {n} 个。": "{n} in total.",
-    "共 {n} 个，显示最近 200 个。": "{n} in total, showing the latest 200.",
     "共同好友": "Mutual friends",
     "关系图": "Graph",
     "其中隐身": "While hidden",
@@ -346,5 +344,11 @@
     "在 Steam 上看": "View on Steam",
     "连线表示两人彼此也是好友，绿圈在玩游戏，蓝圈在线。滚轮缩放，拖动平移，点头像打开资料。": "Lines connect people who are friends with each other. Green ring: in game, blue ring: online. Scroll to zoom, drag to pan, click an avatar to open the profile.",
     "在 Steam 上打开 {name}": "Open {name} on Steam",
-    "这款游戏": "this game"
+    "这款游戏": "this game",
+    "重试": "Retry",
+    "分页": "Pages",
+    "上一页": "Previous",
+    "下一页": "Next",
+    "共 {n} 个": "{n} in total",
+    "共 {n} 个，第 {a}–{b} 个": "{n} in total, showing {a}–{b}"
 }

@@ -4,8 +4,10 @@
     import { computed, onMounted, ref, watch } from 'vue';
     import { useRouter } from 'vue-router';
     import Feed from '@/components/Feed.vue';
+    import Achievements from '@/components/Achievements.vue';
     import ExternalInfo from '@/components/ExternalInfo.vue';
     import GameIcon from '@/components/GameIcon.vue';
+    import LoadState from '@/components/LoadState.vue';
     import NoteEditor from '@/components/NoteEditor.vue';
     import Person from '@/components/Person.vue';
     import SectionTitle from '@/components/SectionTitle.vue';
@@ -93,11 +95,16 @@
     });
     const loadTimeline = () => guard(async () => (timeline.value = await api(`/profiles/${id}/timeline?days=${days.value}`)));
     watch(days, loadTimeline);
-    watch(tab, (t) => {
-        if (['partners', 'friends', 'achievements', 'items'].includes(t) && !lists.value[t]) {
-            guard(async () => (lists.value = { ...lists.value, [t]: await api(`/profiles/${id}/${t}`) }));
+    const failed = ref({});
+    async function loadList(name) {
+        failed.value = { ...failed.value, [name]: '' };
+        try {
+            lists.value = { ...lists.value, [name]: await api(`/profiles/${id}/${name}`) };
+        } catch (err) {
+            failed.value = { ...failed.value, [name]: err.message };
         }
-    });
+    }
+    watch(tab, (name) => ['partners', 'friends', 'items'].includes(name) && !lists.value[name] && loadList(name));
     onMounted(() => guard(async () => {
         [profile.value, games.value] = await Promise.all([api(`/profiles/${id}`), api(`/profiles/${id}/games`)]);
         await loadTimeline();
@@ -155,7 +162,7 @@
             </template>
             <template #partners>
                 <p class="text-muted-foreground my-3">{{ t('最近 30 天的推测。“很可能”是同一房间或服务器；“可能”是玩同一款游戏，且开始或结束时间接近；“线索”只是时间重叠。') }}</p>
-                <Skeleton v-if="!lists.partners" class="h-32 w-full" />
+                <LoadState v-if="!lists.partners" :error="failed.partners" @retry="loadList('partners')" />
                 <p v-else-if="!partners.length" class="py-4">{{ t('还没有发现一起玩的记录。') }}</p>
                 <ul v-else class="divide-y">
                     <li v-for="p in partners" :key="p.steamid">
@@ -173,6 +180,7 @@
                 <Button v-if="clueCount" variant="ghost" size="sm" class="mt-2" @click="hiddenClues = !hiddenClues">{{ hiddenClues ? t('收起线索') : t('显示 {n} 条线索', { n: clueCount }) }}</Button>
             </template>
             <template #friends>
+                <LoadState v-if="!lists.friends" :error="failed.friends" @retry="loadList('friends')" />
                 <p v-if="lists.friends && !lists.friends.length" class="text-muted-foreground py-6">{{ profile.friends_public === 0 ? t('好友列表未公开。') : t('没有读到好友。') }}</p>
                 <p v-if="!isTarget" class="text-muted-foreground my-3">{{ t('只显示监控名单内的好友。') }}</p>
                 <table v-if="lists.friends?.length" class="w-full">
@@ -186,19 +194,9 @@
                     </tbody>
                 </table>
             </template>
-            <template #achievements>
-                <p v-if="lists.achievements && !lists.achievements.length" class="text-muted-foreground py-6">{{ t('还没有读到成就。') }}</p>
-                <p v-else class="text-muted-foreground my-3">{{ profile.achievements > 200 ? t('共 {n} 个，显示最近 200 个。', { n: profile.achievements }) : t('共 {n} 个。', { n: profile.achievements }) }}</p>
-                <ul class="divide-y">
-                    <li v-for="a in lists.achievements" :key="a.appid + a.name + a.unlocked_at" class="flex items-center gap-3 py-2.5">
-                        <GameIcon :appid="a.appid" :icon="a.icon" :name="a.game" />
-                        <span class="min-w-0 flex-1"><span class="block font-medium">{{ a.name }}</span><span class="text-muted-foreground block">{{ [a.game, a.description].filter(Boolean).join(' · ') }}</span></span>
-                        <time class="text-muted-foreground text-right text-xs">{{ dateTime(a.unlocked_at) }}</time>
-                    </li>
-                </ul>
-            </template>
+            <template #achievements><Achievements :steamid="id" /></template>
             <template #items>
-                <Skeleton v-if="!lists.items" class="mt-3 h-32 w-full" />
+                <LoadState v-if="!lists.items" :error="failed.items" @retry="loadList('items')" />
                 <div v-else class="mt-3 space-y-8">
                     <section>
                         <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/allcomments`">{{ t('主页留言') }} {{ profile.synced.comment ? items('comment').length : '' }}</SectionTitle>
@@ -232,7 +230,7 @@
                     </section>
                     <section>
                         <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/groups/`">{{ t('群组') }} {{ profile.synced.group ? items('group').length : '' }}</SectionTitle>
-                        <p v-if="!named.length" class="text-muted-foreground">{{ profile.synced.group && !items('group').length ? t('没有公开群组。') : t('Steam 不让服务器读取群组名称，点右边的链接直接看。') }}</p>
+                        <p v-if="!named.length" class="text-muted-foreground">{{ profile.synced.group && !items('group').length ? t('没有公开群组。') : store.status?.community_paused_until ? t('Steam 不让服务器读取群组名称，点右边的链接直接看。') : t('正在读取，稍后就会出现。') }}</p>
                         <ul class="grid gap-x-6 sm:grid-cols-2">
                             <li v-for="g in named" :key="g.id" class="flex items-center gap-3 border-b py-2">
                                 <Person :person="{ name: g.data.name, avatar: g.data.avatar }" size="size-8" /><a :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a>
