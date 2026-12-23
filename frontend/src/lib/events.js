@@ -5,18 +5,20 @@ import {
 import { clock, dateTime, duration } from './format';
 import { lang, t } from './i18n';
 
-export const FILTERS = [
-    { key: '', label: '全部' },
-    { key: 'game,hidden', label: '游戏' },
-    { key: 'online,offline', label: '上下线' },
-    { key: 'achievement,badge_added,level', label: '成就徽章' },
-    { key: 'friend_added,friend_removed,group_added,group_removed', label: '好友群组' },
+/** 每类动态固定一种颜色和图标，筛选按钮和列表用同一套。 */
+export const GROUPS = [
+    { label: '游戏', icon: Gamepad2, color: 'var(--series-6)', kinds: ['game', 'hidden'] },
+    { label: '上下线', icon: LogIn, color: 'var(--series-other)', kinds: ['online', 'offline'] },
+    { label: '成就徽章', icon: Trophy, color: 'var(--series-4)', kinds: ['achievement', 'badge_added', 'level'] },
+    { label: '好友群组', icon: Users, color: 'var(--series-1)', kinds: ['friend_added', 'friend_removed', 'group_added', 'group_removed'] },
     {
-        key: 'comment_added,comment_removed,artwork_added,artwork_removed,guide_added,guide_removed,screenshot_added,screenshot_removed,review_added,review_removed',
-        label: '社区内容'
+        label: '社区内容', icon: MessageSquare, color: 'var(--series-5)',
+        kinds: ['comment', 'artwork', 'guide', 'screenshot', 'review'].flatMap((k) => [`${k}_added`, `${k}_removed`])
     },
-    { key: 'profile,privacy,bans', label: '资料' }
+    { label: '资料', icon: UserPen, color: 'var(--series-7)', kinds: ['profile', 'privacy', 'bans'] }
 ];
+const COLORS = Object.fromEntries(GROUPS.flatMap((g) => g.kinds.map((k) => [k, g.color])));
+export const colorOf = (kind) => COLORS[kind] ?? 'var(--series-other)';
 
 const FIELDS = { name: '昵称', avatar: '头像', visibility: '资料可见性', summary: '个人简介', custom_url: '自定义链接' };
 const VISIBILITY = { 1: '私密', 2: '仅好友', 3: '公开' };
@@ -75,6 +77,19 @@ const MERGE = {
     screenshot_added: [Camera, '发布 {n} 张截图', (d) => d.game ?? d.title]
 };
 
+const list = (names) => names.join(lang.value === 'zh' ? '、' : ', ');
+
+/** 动态右侧的图：游戏图标、好友头像、截图或作品预览，去重后最多 6 个。 */
+function media(events) {
+    const out = new Map();
+    for (const { kind, data: d } of events) {
+        if (d.friend) out.set(d.friend, { type: 'person', to: `/u/${d.friend}`, person: { name: d.friend_name, avatar: d.friend_avatar } });
+        else if (d.image && /^(screenshot|artwork|guide)/.test(kind)) out.set(d.image, { type: 'image', src: `${d.image}?imw=256&ima=fit` });
+        else if (d.icon_appid) out.set(d.icon_appid, { type: 'game', appid: d.icon_appid, icon: d.icon, name: d.game });
+    }
+    return [...out.values()].slice(0, 6);
+}
+
 /** 同一天里同一个人连续三条以上的同类动态合成一条，点开再看明细。 */
 export function condense(events) {
     const out = [];
@@ -84,10 +99,12 @@ export function condense(events) {
         else out.push({ ...e, all: [e] });
     }
     return out.flatMap((g) => {
-        if (g.all.length < 3) return g.all.map((e) => ({ ...e, view: describe(e) }));
+        if (g.all.length < 3) return g.all.map((e) => ({ ...e, view: describe(e), media: media([e]) }));
         const [icon, text, label] = MERGE[g.kind];
-        const names = [...new Set(g.all.map((e) => label(e.data)).filter(Boolean))];
-        const detail = names.slice(0, 5).join(lang.value === 'zh' ? '、' : ', ') + (names.length > 5 ? '…' : '');
-        return [{ ...g, view: { icon, text: t(text, { n: g.all.length }), detail }, more: g.all.map((e) => ({ id: e.id, at: e.at, view: describe(e) })) }];
+        const counts = new Map();
+        for (const name of g.all.map((e) => label(e.data)).filter(Boolean)) counts.set(name, (counts.get(name) ?? 0) + 1);
+        const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name));
+        const detail = list(names.slice(0, 5)) + (names.length > 5 ? '…' : '');
+        return [{ ...g, view: { icon, text: t(text, { n: g.all.length }), detail }, media: media(g.all), more: g.all.map((e) => ({ id: e.id, at: e.at, view: describe(e) })) }];
     });
 }

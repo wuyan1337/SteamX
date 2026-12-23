@@ -292,6 +292,19 @@ def test_hidden_play_reaches_the_feed(world):
     assert 80 * 60 <= rows[0]["end"] - rows[0]["start"] <= 100 * 60
 
 
+def test_promoted_friend_keeps_real_friend_dates(world):
+    c = make(world)
+    c.add_target(A)
+    b = sid(1)
+    world.friends = {A: [b], b: [A, sid(9)]}
+    go(c, world, DAY + 3600)  # 已作为好友读过 b 的列表
+    c.add_target(b)
+    go(c, world, 60)
+    assert kinds(c, b) == [] and [e for e in past(c, b) if e[0] == "friend_added"] == [("friend_added", 5)] * 2
+    c.remove_target(b)  # sid(9) 随之删除，不留下只有编号的动态
+    assert past(c, b) == [] and kinds(c, b) == []
+
+
 def test_day_with_200_friends_stays_in_budget(world):
     c = make(world)
     c.add_target(A)

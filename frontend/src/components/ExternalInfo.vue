@@ -11,7 +11,7 @@
     const NAMES = { faceit: 'FACEIT', leetify: 'Leetify', steamladder: 'SteamLadder' };
     const LINKS = [
         ['CSRep', `https://csrep.gg/player/${props.steamid}`], ['CSStats', `https://csstats.gg/player/${props.steamid}`],
-        ['SteamID.uk', `https://steamid.uk/profile/${props.steamid}`], ['SteamRep', `https://steamrep.com/profiles/${props.steamid}`],
+        ['SteamID.uk', `https://steamid.uk/profile/${props.steamid}`],
         ['SteamDB', `https://steamdb.info/calculator/${props.steamid}/`], ['FACEIT Finder', `https://faceitfinder.com/profile/${props.steamid}`],
         ['Leetify', `https://leetify.com/app/profile/${props.steamid}`], ['SteamLadder', `https://steamladder.com/profile/${props.steamid}/`]
     ];
@@ -56,7 +56,6 @@
             <ul class="flex flex-wrap gap-2">
                 <li v-for="[name, url] in LINKS" :key="name"><a :href="url" target="_blank" rel="noreferrer" class="hover:bg-accent flex items-center gap-1.5 rounded-md border px-3 py-1.5">{{ name === 'Leetify' ? 'View on Leetify' : name }}<ExternalLink class="text-muted-foreground size-3.5" aria-hidden="true" /></a></li>
             </ul>
-            <p v-if="sources.length < 3" class="text-muted-foreground mt-3">{{ t('在“设置”里填上 FACEIT、Leetify、SteamLadder 的 Key，就能直接在这里看到数据。') }}</p>
         </section>
     </div>
 </template>

@@ -3,7 +3,7 @@
     import { Button } from '@/components/ui/button';
     import { Skeleton } from '@/components/ui/skeleton';
     import { api } from '@/lib/api';
-    import { condense } from '@/lib/events';
+    import { colorOf, condense } from '@/lib/events';
     import { clock, dayLabel, dayStart } from '@/lib/format';
     import GameIcon from './GameIcon.vue';
     import Person from './Person.vue';
@@ -95,25 +95,31 @@
         <section v-for="d in days" :key="d.day">
             <h2 class="bg-background text-muted-foreground sticky top-0 z-10 py-2 text-sm font-medium">{{ dayLabel(d.day) }}</h2>
             <ol>
-                <li v-for="e in d.events" :key="e.id" class="flex gap-3 border-b py-2.5 last:border-b-0">
-                    <time class="text-muted-foreground w-11 shrink-0 pt-0.5">{{ clock(e.at) }}</time>
+                <li v-for="e in d.events" :key="e.id" class="flex items-start gap-3 border-b py-2.5 last:border-b-0">
+                    <time class="text-muted-foreground w-11 shrink-0 pt-1">{{ clock(e.at) }}</time>
                     <RouterLink v-if="!steamid" :to="`/u/${e.steamid}`" tabindex="-1" aria-hidden="true">
                         <Person :person="e" size="size-8" :dot="false" />
                     </RouterLink>
-                    <div class="min-w-0 flex-1">
-                        <p class="break-words">
+                    <span class="flex size-8 shrink-0 items-center justify-center rounded-full" :style="{ color: colorOf(e.kind), background: `color-mix(in oklab, ${colorOf(e.kind)} 16%, transparent)` }" aria-hidden="true"><component :is="e.view.icon" class="size-4" /></span>
+                    <div class="min-w-0 flex-1 pt-1">
+                        <p :class="['break-words', ['online', 'offline'].includes(e.kind) ? 'text-muted-foreground' : 'font-medium']">
                             <RouterLink v-if="!steamid" :to="`/u/${e.steamid}`" class="mr-1.5 font-semibold hover:underline">{{ e.name }}</RouterLink>
-                            <component :is="e.view.icon" class="text-muted-foreground mr-1 inline size-4 align-[-3px]" aria-hidden="true" />
                             <a v-if="e.view.link" :href="e.view.link" target="_blank" rel="noreferrer" class="underline underline-offset-2">{{ e.view.text }}</a>
                             <template v-else>{{ e.view.text }}</template>
                         </p>
-                        <p v-if="e.view.detail" class="text-muted-foreground line-clamp-3 break-words whitespace-pre-line">{{ e.view.detail }}</p>
+                        <p v-if="e.view.detail" :class="['line-clamp-3 break-words whitespace-pre-line', e.kind.startsWith('comment') || e.kind.startsWith('review') ? 'mt-1 border-l-2 pl-2.5' : 'text-muted-foreground']">{{ e.view.detail }}</p>
                         <button v-if="e.more" type="button" class="text-muted-foreground hover:text-foreground underline underline-offset-2" :aria-expanded="opened.has(e.id)" @click="toggle(e.id)">{{ opened.has(e.id) ? t('收起') : t('展开') }}</button>
                         <ul v-if="e.more && opened.has(e.id)" class="mt-1 space-y-1">
                             <li v-for="m in e.more" :key="m.id" class="flex gap-3"><time class="text-muted-foreground w-11 shrink-0">{{ clock(m.at) }}</time><span>{{ m.view.text }}<span v-if="m.view.detail" class="text-muted-foreground block">{{ m.view.detail }}</span></span></li>
                         </ul>
                     </div>
-                    <GameIcon v-if="e.data.icon" :appid="e.data.icon_appid" :icon="e.data.icon" />
+                    <span v-if="e.media.length" class="flex max-w-28 shrink-0 flex-wrap justify-end gap-1 sm:max-w-none">
+                        <template v-for="(m, i) in e.media" :key="i">
+                            <RouterLink v-if="m.type === 'person'" :to="m.to" :title="m.person.name" :aria-label="m.person.name"><Person :person="m.person" size="size-8" :dot="false" /></RouterLink>
+                            <img v-else-if="m.type === 'image'" :src="m.src" alt="" loading="lazy" :class="['bg-muted rounded object-cover', e.media.length > 1 ? 'size-12' : 'h-16 w-28']" />
+                            <span v-else :title="m.name"><GameIcon :appid="m.appid" :icon="m.icon" /></span>
+                        </template>
+                    </span>
                 </li>
             </ol>
         </section>

@@ -80,6 +80,8 @@ class Collector:
             self.con.execute(
                 f"DELETE FROM jobs WHERE steamid = ? AND kind NOT IN ({','.join('?' * len(FRIEND_JOBS))})", (steamid, *FRIEND_JOBS)
             )
+            self.con.execute("DELETE FROM item_syncs WHERE steamid = ? AND kind = 'friend'", (steamid,))
+            self.con.execute("DELETE FROM events WHERE steamid = ? AND kind IN ('friend_added', 'friend_removed')", (steamid,))
             self._refresh_active()
 
     def _ensure_profile(self, steamid: str, role: str) -> None:
@@ -322,15 +324,17 @@ class Collector:
                 watched = {r[0] for r in self.con.execute("SELECT steamid FROM profiles")}
                 friends = {k: v for k, v in friends.items() if k in watched}
             edges = {r["friend"]: r for r in self.con.execute("SELECT * FROM friend_edges WHERE steamid = ?", (steamid,))}
-            first_time = profile["friends_public"] is None or not edges
+            # 只看“作为目标时”有没有读全过：好友升为目标时，原有好友不能当成刚加的
+            first_time = not self.con.execute("SELECT 1 FROM item_syncs WHERE steamid = ? AND kind = 'friend'", (steamid,)).fetchone()
             for friend, since in friends.items():
                 edge = edges.get(friend)
                 if is_target:
                     self._ensure_profile(friend, "friend")
-                    if (edge is None and not first_time) or (edge and edge["removed_at"]):
-                        self._event(steamid, "friend_added", friend=friend, since=since)
-                    elif edge is None and since:  # 第一次读取：按成为好友的真实时间补进动态
-                        self._event(steamid, "friend_added", when=since, friend=friend, since=since, past=True)
+                    if first_time:
+                        if since:  # 按成为好友的真实时间补进动态
+                            self._event(steamid, "friend_added", when=since, friend=friend, since=since, past=True)
+                    elif edge is None or edge["removed_at"]:
+                        self._event(steamid, "friend_added", when=since, friend=friend, since=since)
                 self.con.execute(
                     """INSERT INTO friend_edges (steamid, friend, since, first_seen) VALUES (?, ?, ?, ?)
                        ON CONFLICT DO UPDATE SET since = excluded.since, misses = 0, removed_at = NULL
@@ -348,6 +352,7 @@ class Collector:
                 if gone and is_target:
                     self._event(steamid, "friend_removed", friend=friend, since=edge["since"])
             if is_target:
+                self.con.execute("INSERT OR REPLACE INTO item_syncs VALUES (?, 'friend', ?)", (steamid, now))
                 self._refresh_active()
 
     async def _bans(self, ids: list[str]) -> None:

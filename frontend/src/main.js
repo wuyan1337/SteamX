@@ -13,9 +13,9 @@ setLang(lang.value);
 const router = createRouter({
     history: createWebHistory(),
     routes: [
-        { path: '/', name: 'feed', component: () => import('./views/Feed.vue') },
+        { path: '/', name: 'home', component: () => import('./views/Home.vue') },
         { path: '/people', name: 'people', component: () => import('./views/People.vue') },
-        { path: '/u/:id', name: 'profile', component: () => import('./views/Profile.vue') },
+        { path: '/u/:id', name: 'profile', props: true, component: () => import('./views/Profile.vue') },
         { path: '/stats', name: 'stats', component: () => import('./views/Stats.vue') },
         { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
         { path: '/setup', name: 'setup', component: () => import('./views/Setup.vue') },

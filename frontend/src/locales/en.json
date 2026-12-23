@@ -105,16 +105,12 @@
     "可能": "Likely",
     "可选。填上 Key 后，个人页的“外部信息”里会直接显示数据。只在你打开时查询。": "Optional. With a key, data appears under “External” on each profile. Looked up only when you open it.",
     "各项内容的更新时间": "Update schedule",
-    "Steam 暂时不让这台服务器读取这部分，程序每小时会重试一次。": "Steam is not letting this server read this part right now. It will retry every hour.",
-    "暂时读不到名称": "Name unavailable for now",
-    "名称获取中": "Loading name",
     "和 {name} 成为好友": "Became friends with {name}",
     "和好友比一比": "Compared with friends",
     "和谁玩": "Played with",
     "图例": "Legend",
     "圈子": "Circles",
     "圈子名字": "Circle name",
-    "在“设置”里填上 FACEIT、Leetify、SteamLadder 的 Key，就能直接在这里看到数据。": "Add FACEIT, Leetify or SteamLadder keys in Settings to see their data here.",
     "在线": "Online",
     "在线，没在玩游戏": "Online, not in a game",
     "场次": "Matches",
@@ -358,5 +354,10 @@
     "向左滚动": "Scroll left",
     "好友状态": "Friend status",
     "当前密码": "Current password",
-    "新密码（至少 10 位）": "New password (at least 10 characters)"
+    "新密码（至少 10 位）": "New password (at least 10 characters)",
+    "主页": "Home",
+    "Steam 不让服务器读取这部分，点右边的链接直接看。": "Steam does not let the server read this. Use the link on the right.",
+    "Steam 不让服务器读取群组名称，点右边的链接直接看。": "Steam does not let the server read group names. Use the link on the right.",
+    "没有公开群组。": "No public groups.",
+    "在 Steam 上看": "View on Steam"
 }

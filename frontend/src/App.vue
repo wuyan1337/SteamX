@@ -1,6 +1,6 @@
 <script setup>
     import { t } from '@/lib/i18n';
-    import { Activity, ChartColumn, Settings, TriangleAlert, Users } from '@lucide/vue';
+    import { ChartColumn, House, Settings, TriangleAlert, Users } from '@lucide/vue';
     import { computed, onMounted, onUnmounted, watch } from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import FriendsBar from '@/components/FriendsBar.vue';
@@ -12,7 +12,7 @@
     const store = useStore();
     const route = useRoute();
     const router = useRouter();
-    const NAV = [['/', '动态', Activity], ['/people', '好友', Users], ['/stats', '统计', ChartColumn], ['/settings', '设置', Settings]];
+    const NAV = [['/', '主页', House], ['/people', '好友', Users], ['/stats', '统计', ChartColumn], ['/settings', '设置', Settings]];
 
     /** 只有采集真的有问题时才提示。 */
     const problem = computed(() => {
@@ -32,6 +32,10 @@
         if (!store.user || !store.loaded || route.name === 'login') return;
         if (store.needsSetup && !['setup', 'settings'].includes(route.name)) router.replace('/setup');
         else if (!store.needsSetup && route.name === 'setup') router.replace('/');
+    });
+    // 当前目标只有一个页面，就是主页
+    watch(() => [route.params.id, store.target?.steamid], ([id, target]) => {
+        if (route.name === 'profile' && id === target) router.replace('/');
     });
     let timer;
     onMounted(() => (timer = setInterval(() => document.hidden || store.refresh(), 30000)));

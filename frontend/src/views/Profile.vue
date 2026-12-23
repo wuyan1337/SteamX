@@ -2,12 +2,13 @@
     import { t } from '@/lib/i18n';
     import { ExternalLink } from '@lucide/vue';
     import { computed, onMounted, ref, watch } from 'vue';
-    import { useRoute, useRouter } from 'vue-router';
-    import EventList from '@/components/EventList.vue';
+    import { useRouter } from 'vue-router';
+    import Feed from '@/components/Feed.vue';
     import ExternalInfo from '@/components/ExternalInfo.vue';
     import GameIcon from '@/components/GameIcon.vue';
     import NoteEditor from '@/components/NoteEditor.vue';
     import Person from '@/components/Person.vue';
+    import SectionTitle from '@/components/SectionTitle.vue';
     import Timeline from '@/components/Timeline.vue';
     import { Badge } from '@/components/ui/badge';
     import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@
     import { gameColors } from '@/lib/palette';
     import { useStore } from '@/store';
 
-    const id = useRoute().params.id;
+    const { id } = defineProps({ id: { type: String, required: true } });
     const store = useStore();
     const router = useRouter();
     const adding = ref(false);
@@ -28,12 +29,12 @@
     const timeline = ref(null);
     const games = ref(null);
     const lists = ref({});
-    const tab = ref('timeline');
+    const tab = ref('events');
     const live = computed(() => store.everyone.find((p) => p.steamid === id));
     const isTarget = computed(() => profile.value?.role === 'target');
     const tabs = computed(() => [
-        { value: 'timeline', label: t('时间线') }, { value: 'events', label: t('动态') }, { value: 'games', label: t('游戏') },
-        { value: 'partners', label: t('和谁玩') }, { value: 'friends', label: t('好友') },
+        { value: 'events', label: t('动态') }, { value: 'timeline', label: t('时间线') }, { value: 'games', label: t('游戏') },
+        { value: 'partners', label: t('和谁玩') }, ...(isTarget.value ? [] : [{ value: 'friends', label: t('好友') }]),
         ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, { value: 'items', label: t('社区') }] : []),
         { value: 'external', label: t('外部信息') }
     ].map((x) => ({ ...x, label: t(x.label) })));
@@ -61,10 +62,11 @@
     const clueCount = computed(() => (lists.value.partners ?? []).filter((p) => p.tier === 'clue').length);
     const items = (kind) => (lists.value.items ?? []).filter((i) => i.kind === kind);
 
+    const named = computed(() => items('group').filter((g) => g.data.name));
     const none = (kind, text) => {
         if (profile.value.synced[kind]) return text;
         const blocked = ['comment', 'review'].includes(kind) && store.status?.community_paused_until;
-        return blocked ? t('Steam 暂时不让这台服务器读取这部分，程序每小时会重试一次。') : t('正在读取，稍后就会出现。');
+        return blocked ? t('Steam 不让服务器读取这部分，点右边的链接直接看。') : t('正在读取，稍后就会出现。');
     };
 
     function achText(g) {
@@ -114,7 +116,7 @@
                     <Badge v-if="isTarget" variant="secondary">{{ t('目标') }}</Badge>
                     <Badge v-if="profile.level !== null" variant="outline">{{ t('{n} 级', { n: profile.level }) }}</Badge>
                 </h1>
-                <p v-if="live" :class="statusColor(live)">{{ statusText(live, store.now) }}</p>
+                <p v-if="live" :class="['flex items-center gap-2', statusColor(live)]"><GameIcon v-if="live.game" :appid="live.appid" :icon="live.icon" size="size-6" />{{ statusText(live, store.now) }}</p>
                 <p v-if="bans" class="text-destructive">{{ bans }}</p>
                 <p v-if="profile.summary" class="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{{ profile.summary }}</p>
                 <p class="text-muted-foreground mt-1">
@@ -135,7 +137,7 @@
                 <Timeline v-if="timeline" :data="timeline" :days="days" :colors="colors" />
                 <Skeleton v-else class="h-60 w-full" />
             </template>
-            <template #events><EventList :steamid="id" /></template>
+            <template #events><Feed :steamid="id" :is-target="isTarget" /></template>
             <template #games>
                 <p v-if="!games?.length" class="text-muted-foreground py-6">{{ profile.playtime_public === 0 ? t('对方没有公开游戏时长。') : t('还没有读到游戏。') }}</p>
                 <table v-else class="w-full">
@@ -199,7 +201,7 @@
                 <Skeleton v-if="!lists.items" class="mt-3 h-32 w-full" />
                 <div v-else class="mt-3 space-y-8">
                     <section>
-                        <h2 class="mb-1 font-semibold">{{ t('主页留言') }} {{ profile.synced.comment ? items('comment').length : '' }}</h2>
+                        <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/allcomments`">{{ t('主页留言') }} {{ profile.synced.comment ? items('comment').length : '' }}</SectionTitle>
                         <p v-if="!items('comment').length" class="text-muted-foreground">{{ none('comment', t('没有留言。')) }}</p>
                         <ul class="divide-y">
                             <li v-for="c in items('comment')" :key="c.id" class="py-2.5">
@@ -209,7 +211,7 @@
                         </ul>
                     </section>
                     <section>
-                        <h2 class="mb-2 font-semibold">{{ t('截图') }} {{ profile.synced.screenshot ? items('screenshot').length : '' }}</h2>
+                        <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/screenshots/`">{{ t('截图') }} {{ profile.synced.screenshot ? items('screenshot').length : '' }}</SectionTitle>
                         <p v-if="!items('screenshot').length" class="text-muted-foreground">{{ none('screenshot', t('没有公开截图。')) }}</p>
                         <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3">
                             <li v-for="s in items('screenshot')" :key="s.id">
@@ -224,15 +226,16 @@
                         </ul>
                     </section>
                     <section>
-                        <h2 class="mb-1 font-semibold">{{ t('评测') }} {{ profile.synced.review ? items('review').length : '' }}</h2>
+                        <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/recommended/`">{{ t('评测') }} {{ profile.synced.review ? items('review').length : '' }}</SectionTitle>
                         <p v-if="!items('review').length" class="text-muted-foreground">{{ none('review', t('没有写过评测。')) }}</p>
                         <ul class="divide-y"><li v-for="r in items('review')" :key="r.id" class="py-2.5"><p class="font-medium">{{ r.data.recommended ? t('推荐') : t('不推荐') }} {{ r.data.game ?? r.data.appid }}<Badge v-if="r.removed_at" variant="outline" class="ml-2">{{ t('已消失') }}</Badge></p><p class="break-words whitespace-pre-line">{{ r.data.text }}</p></li></ul>
                     </section>
                     <section>
-                        <h2 class="mb-1 font-semibold">{{ t('群组') }} {{ profile.synced.group ? items('group').length : '' }}</h2>
+                        <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/groups/`">{{ t('群组') }} {{ profile.synced.group ? items('group').length : '' }}</SectionTitle>
+                        <p v-if="!named.length" class="text-muted-foreground">{{ profile.synced.group && !items('group').length ? t('没有公开群组。') : t('Steam 不让服务器读取群组名称，点右边的链接直接看。') }}</p>
                         <ul class="grid gap-x-6 sm:grid-cols-2">
-                            <li v-for="g in items('group')" :key="g.id" class="flex items-center gap-3 border-b py-2">
-                                <Person :person="{ name: g.data.name ?? '…', avatar: g.data.avatar }" size="size-8" /><a v-if="g.data.url" :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a><span v-else class="text-muted-foreground">{{ g.data.name ?? (store.status?.community_paused_until ? t('暂时读不到名称') : t('名称获取中')) }}</span>
+                            <li v-for="g in named" :key="g.id" class="flex items-center gap-3 border-b py-2">
+                                <Person :person="{ name: g.data.name, avatar: g.data.avatar }" size="size-8" /><a :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a>
                                 <Badge v-if="g.removed_at" variant="outline">{{ t('已离开') }}</Badge>
                             </li>
                         </ul>

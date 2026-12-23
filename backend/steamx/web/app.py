@@ -179,7 +179,7 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         rows = con.execute(
             f"""SELECT e.*, p.name, p.avatar, p.role FROM events e JOIN profiles p USING (steamid)
                 WHERE {' AND '.join(where)} ORDER BY e.at DESC, e.id DESC LIMIT ?""", (*args, limit)).fetchall()
-        people = {r["steamid"]: r["name"] for r in con.execute("SELECT steamid, name FROM profiles")}
+        people = {r["steamid"]: r for r in con.execute("SELECT steamid, name, avatar FROM profiles")}
         out = []
         for r in rows:
             data = json.loads(r["data"])
@@ -187,7 +187,8 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
             if appid and str(appid).isdigit() and (g := con.execute("SELECT * FROM games WHERE appid = ?", (int(appid),)).fetchone()):
                 data |= {"icon": g["icon"], "icon_appid": g["appid"], "game": data.get("game") or g["name"]}
             if "friend" in data:
-                data["friend_name"] = people.get(data["friend"]) or data["friend"]
+                known = people.get(data["friend"])
+                data["friend_name"], data["friend_avatar"] = (known["name"] or data["friend"], known["avatar"]) if known else (data["friend"], None)
             if r["kind"].startswith("group_") and (g := con.execute("SELECT * FROM groups WHERE gid = ?", (data["item"],)).fetchone()):
                 data["name"] = g["name"]
             out.append({"id": r["id"], "steamid": r["steamid"], "name": r["name"], "avatar": r["avatar"], "role": r["role"],

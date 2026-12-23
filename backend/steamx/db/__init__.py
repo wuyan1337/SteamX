@@ -120,6 +120,14 @@ MIGRATIONS = [
         WHERE at > 0 AND removed_at IS NULL AND kind IN ('badge', 'comment') AND NOT EXISTS (SELECT 1 FROM events v
           WHERE v.steamid = i.steamid AND v.kind = i.kind || '_added' AND json_extract(v.data, '$.item') = i.item_id);
     """,
+    """
+    -- 曾把“好友升为目标时原有的好友”误记成刚加的
+    DELETE FROM events WHERE kind IN ('friend_added', 'friend_removed')
+        AND steamid NOT IN (SELECT steamid FROM profiles WHERE role = 'target');
+    UPDATE events SET at = json_extract(data, '$.since'), data = json_set(data, '$.past', json('true'))
+        WHERE kind = 'friend_added' AND json_extract(data, '$.since') > 0 AND at - json_extract(data, '$.since') > 86400;
+    INSERT OR IGNORE INTO item_syncs SELECT steamid, 'friend', added_at FROM profiles WHERE role = 'target' AND friends_public = 1;
+    """,
 ]
 
 
