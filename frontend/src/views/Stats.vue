@@ -71,7 +71,7 @@
                 <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium" colspan="2">{{ t('游戏') }}</th><th class="text-right font-medium whitespace-nowrap">{{ t('玩过几天') }}</th><th class="hidden text-right font-medium sm:table-cell">{{ t('其中隐身') }}</th><th class="text-right font-medium">{{ t('时长') }}</th></tr></thead>
                 <tbody>
                     <tr v-for="g in data.games" :key="g.appid" class="border-b last:border-b-0">
-                        <td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" /></td><td>{{ g.name }}</td>
+                        <td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" :name="g.name" /></td><td>{{ g.name }}</td>
                         <td class="text-right">{{ g.days }}</td><td class="hidden text-right sm:table-cell">{{ g.hidden ? t('约 {d}', { d: duration(g.hidden) }) : '–' }}</td><td class="text-right whitespace-nowrap">{{ duration(g.seconds) }}</td>
                     </tr>
                 </tbody>
@@ -81,7 +81,7 @@
             <h2 class="mb-2 text-base font-semibold">{{ t('Steam 上累计玩得最多') }}</h2>
             <table class="w-full">
                 <tbody>
-                    <tr v-for="g in library" :key="g.appid" class="border-b last:border-b-0"><td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" /></td><td>{{ g.name }}</td><td class="text-right whitespace-nowrap">{{ duration(g.minutes * 60) }}</td></tr>
+                    <tr v-for="g in library" :key="g.appid" class="border-b last:border-b-0"><td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" :name="g.name" /></td><td>{{ g.name }}</td><td class="text-right whitespace-nowrap">{{ duration(g.minutes * 60) }}</td></tr>
                 </tbody>
             </table>
         </section>

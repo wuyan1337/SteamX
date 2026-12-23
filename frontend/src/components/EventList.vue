@@ -117,7 +117,7 @@
                         <template v-for="(m, i) in e.media" :key="i">
                             <RouterLink v-if="m.type === 'person'" :to="m.to" :title="m.person.name" :aria-label="m.person.name"><Person :person="m.person" size="size-8" :dot="false" /></RouterLink>
                             <img v-else-if="m.type === 'image'" :src="m.src" alt="" loading="lazy" :class="['bg-muted rounded object-cover', e.media.length > 1 ? 'size-12' : 'h-16 w-28']" />
-                            <span v-else :title="m.name"><GameIcon :appid="m.appid" :icon="m.icon" /></span>
+                            <GameIcon v-else :appid="m.appid" :icon="m.icon" :name="m.name" />
                         </template>
                     </span>
                 </li>

@@ -116,7 +116,7 @@
                     <Badge v-if="isTarget" variant="secondary">{{ t('目标') }}</Badge>
                     <Badge v-if="profile.level !== null" variant="outline">{{ t('{n} 级', { n: profile.level }) }}</Badge>
                 </h1>
-                <p v-if="live" :class="['flex items-center gap-2', statusColor(live)]"><GameIcon v-if="live.game" :appid="live.appid" :icon="live.icon" size="size-6" />{{ statusText(live, store.now) }}</p>
+                <p v-if="live" :class="['flex items-center gap-2', statusColor(live)]"><GameIcon v-if="live.game" :appid="live.appid" :icon="live.icon" :name="live.game" size="size-6" />{{ statusText(live, store.now) }}</p>
                 <p v-if="bans" class="text-destructive">{{ bans }}</p>
                 <p v-if="profile.summary" class="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{{ profile.summary }}</p>
                 <p class="text-muted-foreground mt-1">
@@ -144,7 +144,7 @@
                     <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium" colspan="2">{{ t('游戏') }}</th><th class="hidden font-medium sm:table-cell">{{ t('最近游玩') }}</th><th v-if="isTarget" class="hidden text-right font-medium sm:table-cell">{{ t('成就') }}</th><th class="text-right font-medium">{{ t('总时长') }}</th></tr></thead>
                     <tbody>
                         <tr v-for="g in games" :key="g.appid" class="border-b last:border-b-0">
-                            <td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" /></td>
+                            <td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" :name="g.name" /></td>
                             <td class="pr-2"><span class="break-words">{{ g.name ?? g.appid }}</span><span class="text-muted-foreground block text-xs sm:hidden">{{ g.last_played ? dateTime(g.last_played) : '' }}</span></td>
                             <td class="text-muted-foreground hidden sm:table-cell">{{ dateTime(g.last_played) }}</td>
                             <td v-if="isTarget" class="hidden text-right sm:table-cell">{{ achText(g) }}</td>
@@ -191,7 +191,7 @@
                 <p v-else class="text-muted-foreground my-3">{{ profile.achievements > 200 ? t('共 {n} 个，显示最近 200 个。', { n: profile.achievements }) : t('共 {n} 个。', { n: profile.achievements }) }}</p>
                 <ul class="divide-y">
                     <li v-for="a in lists.achievements" :key="a.appid + a.name + a.unlocked_at" class="flex items-center gap-3 py-2.5">
-                        <GameIcon :appid="a.appid" :icon="a.icon" />
+                        <GameIcon :appid="a.appid" :icon="a.icon" :name="a.game" />
                         <span class="min-w-0 flex-1"><span class="block font-medium">{{ a.name }}</span><span class="text-muted-foreground block">{{ [a.game, a.description].filter(Boolean).join(' · ') }}</span></span>
                         <time class="text-muted-foreground text-right text-xs">{{ dateTime(a.unlocked_at) }}</time>
                     </li>
