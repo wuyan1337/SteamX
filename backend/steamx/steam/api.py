@@ -1,0 +1,152 @@
+"""Steam 官方 Web API 客户端，只读公开数据。
+
+改写自 NezrKaan/steam_tracker 的 steam_api.py（MIT）。Key 放在请求头里，避免进入 URL 和日志。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
+
+import httpx
+
+from .steamid import account_id_to_steamid64, parse_target
+
+log = logging.getLogger(__name__)
+API_BASE = "https://api.steampowered.com"
+BATCH = 100
+
+
+class SteamError(RuntimeError):
+    """暂时性或未知错误：不能据此推断资料有变化。"""
+
+
+class InvalidKey(SteamError):
+    pass
+
+
+class RateLimited(SteamError):
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class PrivateData(SteamError):
+    """对方的隐私设置不公开这项数据。"""
+
+
+class TargetNotFound(SteamError):
+    pass
+
+
+class SteamClient:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        retries: int = 2,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        on_call: Callable[[str], None] = lambda _method: None,
+    ) -> None:
+        if not api_key:
+            raise InvalidKey("未配置 STEAM_API_KEY")
+        self._http = httpx.AsyncClient(
+            base_url=API_BASE, timeout=12, transport=transport, headers={"x-webapi-key": api_key, "User-Agent": "steamx"}
+        )
+        self._retries, self._sleep, self.on_call = retries, sleep, on_call
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def _call(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        method = path.split("/")[1]
+        for attempt in range(self._retries + 1):
+            last = attempt == self._retries
+            wait = min(30.0, 1.5 * 2**attempt)
+            self.on_call(method)  # 失败的请求也算额度
+            try:
+                resp = await self._http.get(f"/{path}/", params=params)
+            except httpx.TransportError as exc:
+                if last:
+                    raise SteamError(f"{method}: 网络错误 {type(exc).__name__}") from None
+                await self._sleep(wait)
+                continue
+            try:
+                body = resp.json()
+            except ValueError:
+                body = None
+            code = resp.status_code
+            if code == 200 and isinstance(body, dict):
+                return body
+            if code == 429:
+                try:
+                    retry_after = max(1.0, float(resp.headers.get("Retry-After", "")))
+                except ValueError:
+                    retry_after = 60.0
+                # 不在这里原地重试，交给调度器整体暂停
+                raise RateLimited(f"{method}: 被 Steam 限流", retry_after)
+            if code in (401, 403):
+                if body is None:
+                    raise InvalidKey("Steam 拒绝了 API Key，请检查 STEAM_API_KEY")
+                raise PrivateData(f"{method}: 数据未公开")
+            if (code >= 500 or code == 200) and not last:
+                await self._sleep(wait)
+                continue
+            raise SteamError(f"{method}: HTTP {code}")
+        raise AssertionError("unreachable")
+
+    async def _batched(self, path: str, ids: Sequence[str]) -> list[dict[str, Any]]:
+        ids, out = list(dict.fromkeys(ids)), []
+        for i in range(0, len(ids), BATCH):
+            out.append(await self._call(path, {"steamids": ",".join(ids[i : i + BATCH])}))
+        return out
+
+    async def summaries(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        pages = await self._batched("ISteamUser/GetPlayerSummaries/v2", ids)
+        return {p["steamid"]: p for d in pages for p in d.get("response", {}).get("players", [])}
+
+    async def bans(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        pages = await self._batched("ISteamUser/GetPlayerBans/v1", ids)
+        return {p["SteamId"]: p for d in pages for p in d.get("players", [])}
+
+    async def friends(self, steamid: str) -> dict[str, int] | None:
+        """{好友 steamid: 成为好友的时间}；列表未公开时为 None。"""
+        try:
+            data = await self._call("ISteamUser/GetFriendList/v1", {"steamid": steamid, "relationship": "friend"})
+        except PrivateData:
+            return None
+        if "friendslist" not in data:
+            return None
+        return {f["steamid"]: int(f.get("friend_since", 0)) for f in data["friendslist"].get("friends", [])}
+
+    async def owned_games(self, steamid: str) -> list[dict[str, Any]] | None:
+        """游戏库与时长；游戏详情未公开时为 None。"""
+        params = {"steamid": steamid, "include_appinfo": "true", "include_played_free_games": "true",
+                  "skip_unvetted_apps": "false"}
+        try:
+            data = (await self._call("IPlayerService/GetOwnedGames/v1", params)).get("response", {})
+        except PrivateData:
+            return None
+        if "games" not in data and "game_count" not in data:
+            return None  # 未公开时 Steam 返回空的 response
+        return data.get("games", [])
+
+    async def resolve(self, text: str) -> str:
+        """把主页链接、自定义名、SteamID 或好友代码解析成 SteamID64。"""
+        try:
+            ref = parse_target(text)
+        except ValueError:
+            raise TargetNotFound("无法识别这个 Steam 主页或 ID") from None
+        if ref.steamid:
+            return ref.steamid
+        if ref.vanity:
+            data = await self._call("ISteamUser/ResolveVanityURL/v1", {"vanityurl": ref.vanity})
+            if data.get("response", {}).get("success") == 1:
+                return str(data["response"]["steamid"])
+        if ref.account_id:
+            sid = account_id_to_steamid64(ref.account_id)
+            if sid in await self.summaries([sid]):
+                return sid
+        raise TargetNotFound("没有找到这个 Steam 账号")

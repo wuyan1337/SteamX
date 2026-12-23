@@ -1,0 +1,93 @@
+"""SQLite 连接与版本化迁移。新增迁移只能追加，不能改已发布的条目。"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+MIGRATIONS = [
+    """
+    CREATE TABLE profiles (
+        steamid TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK (role IN ('target', 'friend')),
+        active INTEGER NOT NULL DEFAULT 1,
+        name TEXT, avatar TEXT, visibility INTEGER,
+        friends_public INTEGER, playtime_public INTEGER,
+        bans TEXT, last_seen_active REAL,
+        added_at REAL NOT NULL
+    );
+    CREATE TABLE presence_spans (
+        id INTEGER PRIMARY KEY,
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        state INTEGER NOT NULL, game_id TEXT, game_name TEXT, lobby TEXT, server TEXT,
+        started_at REAL NOT NULL, ended_at REAL NOT NULL, is_open INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX presence_by_profile ON presence_spans (steamid, started_at);
+    CREATE UNIQUE INDEX presence_one_open ON presence_spans (steamid) WHERE is_open;
+    CREATE TABLE games (appid INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE playtime_log (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        appid INTEGER NOT NULL, at REAL NOT NULL, minutes INTEGER NOT NULL, last_played INTEGER,
+        PRIMARY KEY (steamid, appid, at)
+    ) WITHOUT ROWID;
+    CREATE TABLE library_checks (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, at REAL NOT NULL,
+        PRIMARY KEY (steamid, at)
+    ) WITHOUT ROWID;
+    CREATE TABLE friend_edges (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        friend TEXT NOT NULL, since INTEGER, first_seen REAL NOT NULL,
+        misses INTEGER NOT NULL DEFAULT 0, removed_at REAL,
+        PRIMARY KEY (steamid, friend)
+    ) WITHOUT ROWID;
+    CREATE INDEX friend_edges_reverse ON friend_edges (friend);
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY,
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        kind TEXT NOT NULL, at REAL NOT NULL, data TEXT NOT NULL
+    );
+    CREATE INDEX events_by_time ON events (at);
+    CREATE INDEX events_by_profile ON events (steamid, at);
+    CREATE TABLE jobs (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        kind TEXT NOT NULL, due_at REAL NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (steamid, kind)
+    ) WITHOUT ROWID;
+    CREATE INDEX jobs_due ON jobs (due_at);
+    CREATE TABLE api_usage (
+        day TEXT NOT NULL, method TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (day, method)
+    ) WITHOUT ROWID;
+    """,
+]
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    if path != ":memory:":
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    con = sqlite3.connect(path, timeout=10, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA synchronous = NORMAL")
+    con.execute("PRAGMA foreign_keys = ON")
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise RuntimeError("数据库来自更新版本的 SteamX，请先升级程序")
+    for number, script in enumerate(MIGRATIONS[version:], version + 1):
+        con.executescript(f"BEGIN; {script} PRAGMA user_version = {number}; COMMIT;")
+    return con
+
+
+class transaction:
+    """with transaction(con): 全部成功才提交。"""
+
+    def __init__(self, con: sqlite3.Connection) -> None:
+        self.con = con
+
+    def __enter__(self) -> sqlite3.Connection:
+        self.con.execute("BEGIN IMMEDIATE")
+        return self.con
+
+    def __exit__(self, exc_type, *_: object) -> None:
+        self.con.execute("ROLLBACK" if exc_type else "COMMIT")

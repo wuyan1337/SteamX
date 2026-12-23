@@ -1,0 +1,223 @@
+"""采集引擎：用假的 Steam 传输层和虚拟时钟。"""
+import asyncio
+import json
+from dataclasses import replace
+
+import httpx
+import pytest
+from steamx import db
+from steamx.collector.engine import Collector
+from steamx.config import DAY, Settings
+from steamx.steam.api import InvalidKey, PrivateData, RateLimited, SteamClient, SteamError
+
+A = "76561198000000001"
+T0 = 1_767_571_200.0
+
+
+def sid(n):
+    return str(76561198000001000 + n)
+
+
+class World:
+    """最小的假 Steam。"""
+
+    def __init__(self):
+        self.now = T0
+        self.players, self.friends, self.games, self.bans = {}, {}, {}, {}
+        self.fail = None
+        self.requests = 0
+
+    def player(self, s, **kw):
+        self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
+                           "personastate": 0, **kw}
+
+    def __call__(self, req):
+        self.requests += 1
+        assert "key" not in req.url.params and req.headers["x-webapi-key"] == "k"
+        if self.fail:
+            return self.fail() if callable(self.fail) else self.fail
+        q, path = req.url.params, req.url.path
+        if "Summaries" in path:
+            return httpx.Response(200, json={"response": {"players": [self.players[i] for i in q["steamids"].split(",") if i in self.players]}})
+        if "Bans" in path:
+            return httpx.Response(200, json={"players": [{"SteamId": i, "VACBanned": self.bans.get(i, False)} for i in q["steamids"].split(",")]})
+        if "FriendList" in path:
+            fl = self.friends.get(q["steamid"])
+            if fl is None:
+                return httpx.Response(401, json={})
+            return httpx.Response(200, json={"friendslist": {"friends": [{"steamid": f, "friend_since": 5} for f in fl]}})
+        games = self.games.get(q["steamid"])
+        body = {} if games is None else {"game_count": len(games), "games": [
+            {"appid": a, "name": f"G{a}", "playtime_forever": m, "rtime_last_played": 0} for a, m in games.items()]}
+        return httpx.Response(200, json={"response": body})
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+def make(world, path=":memory:", **cfg):
+    async def nosleep(_):
+        pass
+
+    client = SteamClient("k", transport=httpx.MockTransport(world), sleep=nosleep)
+    return Collector(db.connect(path), client, replace(Settings(api_key="k"), **cfg), clock=lambda: world.now)
+
+
+def go(c, world, seconds, step=60):
+    async def inner():
+        for _ in range(int(seconds // step)):
+            world.now += step
+            try:
+                await c.poll_presence()
+            except SteamError:
+                pass
+            await c.run_due_jobs(limit=1000)
+    asyncio.run(inner())
+
+
+def kinds(c, s=A):
+    return [r[0] for r in c.con.execute("SELECT kind FROM events WHERE steamid = ? ORDER BY id", (s,))]
+
+
+def spans(c, s=A):
+    return [(r["state"], r["game_id"], r["started_at"] - T0, r["ended_at"] - T0)
+            for r in c.con.execute("SELECT * FROM presence_spans WHERE steamid = ? ORDER BY id", (s,))]
+
+
+def test_presence_merges_and_records_game(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    go(c, world, 300)
+    world.player(A, personastate=1, gameid="730", gameextrainfo="CS2")
+    go(c, world, 300)
+    assert spans(c) == [(0, None, 60, 360), (1, "730", 360, 600)]
+    assert kinds(c) == ["game", "online"]
+
+
+def test_outage_is_a_gap_not_offline(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A, personastate=1)
+    go(c, world, 300)
+    world.fail = httpx.Response(503)
+    go(c, world, 1200)
+    world.fail = None
+    go(c, world, 120)
+    assert spans(c) == [(1, None, 60, 300), (1, None, 1560, 1620)]
+    assert kinds(c) == []
+
+
+def test_private_profile_is_unknown(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A, communityvisibilitystate=1)
+    go(c, world, 300)
+    assert spans(c) == []
+
+
+def test_friend_removed_only_after_two_reads(world):
+    c = make(world)
+    c.add_target(A)
+    world.friends[A] = [sid(1), sid(2)]
+    go(c, world, 60)
+    assert kinds(c) == []  # 首次读取只是基线
+    world.friends[A] = [sid(1)]
+    go(c, world, 1800)
+    assert "friend_removed" not in kinds(c)
+    world.friends[A] = None  # 转为私密，不算删除
+    go(c, world, 1800)
+    assert kinds(c) == ["privacy"]
+    world.friends[A] = [sid(1), sid(3)]
+    go(c, world, 1800)
+    assert kinds(c)[1:] == ["privacy", "friend_added", "friend_removed"]
+    active = {r[0] for r in c.con.execute("SELECT steamid FROM profiles WHERE active")}
+    assert active == {A, sid(1), sid(3)}
+
+
+def test_hidden_playtime_is_not_reset(world):
+    c = make(world)
+    c.add_target(A)
+    log = lambda: [(r["appid"], r["minutes"]) for r in c.con.execute("SELECT * FROM playtime_log ORDER BY at, appid, minutes")]
+    world.games[A] = {730: 100}
+    go(c, world, 60)
+    world.games[A] = {730: 0}
+    go(c, world, 1200)
+    assert log() == [(730, 100)] and kinds(c) == ["privacy"]
+    world.games[A] = {730: 110, 440: 9, 570: 5000}
+    go(c, world, 600)
+    # 440 新增且时长合理，从 0 起算；570 只作基线
+    assert sorted(log()) == [(440, 0), (440, 9), (570, 5000), (730, 100), (730, 110)]
+
+
+def test_ban_change(world):
+    c = make(world)
+    c.add_target(A)
+    go(c, world, 60)
+    world.bans[A] = True
+    go(c, world, 6 * 3600 + 60)
+    assert kinds(c) == ["bans"]
+
+
+def test_restart_resumes(world, tmp_path):
+    path = tmp_path / "d" / "x.db"
+    c = make(world, path)
+    c.add_target(A)
+    world.player(A, personastate=1)
+    go(c, world, 120)
+    c.con.close()
+    assert path.stat().st_mode & 0o777 == 0o600
+    before = world.requests
+    c = make(world, path)
+    go(c, world, 60)
+    assert world.requests == before + 1  # 只有状态请求，深度任务未到期
+    assert spans(c) == [(1, None, 60, 180)]
+
+
+def test_remove_target_deletes_orphans(world):
+    c = make(world)
+    B = sid(99)
+    c.add_target(A)
+    c.add_target(B)
+    world.friends = {A: [sid(1), sid(2)], B: [sid(2)]}
+    go(c, world, 60)
+    c.remove_target(A)
+    assert {r[0] for r in c.con.execute("SELECT steamid FROM profiles")} == {B, sid(2)}
+    assert c.con.execute("SELECT COUNT(*) FROM friend_edges WHERE steamid = ?", (A,)).fetchone()[0] == 0
+
+
+def test_rate_limit_pauses_jobs(world):
+    c = make(world)
+    c.add_target(A)
+    world.fail = httpx.Response(429, headers={"Retry-After": "300"})
+    asyncio.run(c.run_due_jobs())
+    assert world.requests == 1 and c.paused_until == T0 + 300
+    asyncio.run(c.run_due_jobs())
+    assert world.requests == 1
+
+
+def test_error_kinds(world):
+    c = make(world)
+    for resp, exc in ((httpx.Response(403, text="<html>"), InvalidKey), (httpx.Response(401, json={}), PrivateData),
+                      (httpx.Response(429), RateLimited), (httpx.Response(200, text="<html>"), SteamError)):
+        world.fail = resp
+        with pytest.raises(exc):
+            asyncio.run(c.client.summaries([A]))
+
+
+def test_day_with_200_friends_stays_in_budget(world):
+    c = make(world)
+    c.add_target(A)
+    ids = [sid(i) for i in range(200)]
+    world.friends = {A: ids, **{i: ids[:20] for i in ids}}
+    for i in [A, *ids]:
+        world.player(i, personastate=1)
+        world.games[i] = {730: 10}
+    go(c, world, DAY)
+    usage = dict(c.con.execute("SELECT method, SUM(calls) FROM api_usage GROUP BY 1").fetchall())
+    size = c.con.execute("SELECT page_count * page_size FROM pragma_page_count, pragma_page_size").fetchone()[0]
+    print(json.dumps(usage), size)
+    assert sum(usage.values()) < 20_000
+    assert c.con.execute("SELECT COUNT(*) FROM presence_spans").fetchone()[0] == 201
