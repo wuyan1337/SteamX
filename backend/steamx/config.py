@@ -27,7 +27,10 @@ class Settings:
     target_groups: float = DAY
     target_comments: float = 2 * HOUR
     target_details: float = 2 * HOUR
+    target_aliases: float = DAY
     target_screenshots: float = 6 * HOUR
+    target_artworks: float = 6 * HOUR
+    target_guides: float = DAY
     target_reviews: float = 6 * HOUR
     soft_limit: int = 80_000  # 超过后好友降频
     hard_limit: int = 95_000  # 超过后停止深度采集，只保留状态

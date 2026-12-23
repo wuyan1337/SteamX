@@ -1,6 +1,9 @@
 <script setup>
+    import { t } from '@/lib/i18n';
     import { computed, ref } from 'vue';
-    import { clock, dayLabel, dayStart, duration } from '@/lib/format';
+    import { clock, dayLabel, dayShort, dayStart, daySuffix, duration } from '@/lib/format';
+    import { OTHER } from '@/lib/palette';
+    import Tip from './Tip.vue';
 
     const props = defineProps({
         data: { type: Object, required: true },
@@ -24,7 +27,7 @@
         if (out.length && now - out.at(-1).end > GAP) out.push({ type: 'unknown', start: out.at(-1).end, end: now });
         return [
             ...out.filter((s) => s.type !== 'offline'),
-            ...hidden.map((h) => ({ type: 'hidden', start: h.start, end: h.end, appid: h.appid && String(h.appid), game: h.game ?? '某个游戏' }))
+            ...hidden.map((h) => ({ type: 'hidden', start: h.start, end: h.end, appid: h.appid && String(h.appid), game: h.game ?? t('某个游戏') }))
         ];
     });
 
@@ -58,7 +61,7 @@
         const seen = new Map();
         for (const s of sessions.value) {
             const key = props.colors[s.appid] ? s.appid : 'other';
-            const item = seen.get(key) ?? { key, name: key === 'other' ? '其他游戏' : s.game, color: color(s), seconds: 0 };
+            const item = seen.get(key) ?? { key, name: key === 'other' ? t('其他游戏') : s.game, color: color(s), seconds: 0 };
             item.seconds += s.end - s.start;
             seen.set(key, item);
         }
@@ -66,11 +69,12 @@
     });
 
     function color(s) {
-        return props.colors[s.appid] ?? 'var(--series-other)';
+        return props.colors[s.appid] ?? OTHER;
     }
     const NAMES = { online: '在线，没在玩游戏', unknown: '未监控' };
-    const label = (s) => `${NAMES[s.type] ?? s.game}${s.type === 'hidden' ? '（隐身，推断）' : ''}`;
-    const span = (s) => `${clock(s.start)}–${clock(s.end)}，${s.type === 'hidden' ? '约 ' : ''}${duration(s.end - s.start)}`;
+    const label = (s) => (NAMES[s.type] ? t(NAMES[s.type]) : s.type === 'hidden' ? t('{game}（隐身，推断）', { game: s.game }) : s.game);
+    const length = (s) => (s.type === 'hidden' ? t('约 {d}', { d: duration(s.end - s.start) }) : duration(s.end - s.start));
+    const span = (s) => `${clock(s.start)}–${clock(s.end)} · ${length(s)}`;
     const style = (s, row) => ({
         left: `${((s.from - row.day) / (row.end - row.day)) * 100}%`,
         width: `max(${((s.to - s.from) / (row.end - row.day)) * 100}%, 2px)`
@@ -85,74 +89,70 @@
 
 <template>
     <div>
-        <p v-if="!rows.length" class="text-muted-foreground py-6">还没有采样数据，等一两分钟再看。</p>
+        <p v-if="!rows.length" class="text-muted-foreground py-6">{{ t('还没有采样数据，等一两分钟再看。') }}</p>
         <template v-else>
-            <ul class="mb-3 flex flex-wrap gap-x-4 gap-y-1.5" aria-label="图例">
+            <ul class="mb-3 flex flex-wrap gap-x-4 gap-y-1.5" :aria-label="t('图例')" >
                 <li v-for="g in legend" :key="g.key" class="flex items-center gap-1.5">
                     <span class="size-3 rounded-[3px]" :style="{ background: g.color }" />{{ g.name }}
                     <span class="text-muted-foreground">{{ duration(g.seconds) }}</span>
                 </li>
-                <li class="flex items-center gap-1.5"><span class="h-1.5 w-3 rounded-full bg-(--idle)" />在线</li>
-                <li class="flex items-center gap-1.5"><span class="hatch-hidden size-3 rounded-[3px] bg-(--series-other)" />隐身（推断）</li>
-                <li class="flex items-center gap-1.5"><span class="hatch-unknown size-3 rounded-[3px] border" />未监控</li>
+                <li class="flex items-center gap-1.5"><span class="h-1.5 w-3 rounded-full bg-(--idle)" />{{ t('在线') }}</li>
+                <li class="flex items-center gap-1.5"><span class="hatch-hidden size-3 rounded-[3px] bg-(--series-other)" />{{ t('隐身（推断）') }}</li>
+                <li class="flex items-center gap-1.5"><span class="hatch-unknown size-3 rounded-[3px] border" />{{ t('未监控') }}</li>
             </ul>
             <div class="grid grid-cols-[4.5rem_1fr] items-center gap-x-3 sm:grid-cols-[7.5rem_1fr_6.5rem]">
                 <template v-for="row in rows" :key="row.day">
-                    <span class="text-muted-foreground whitespace-nowrap">{{ dayLabel(row.day).split(' ')[0] }}<span class="ml-1 hidden sm:inline">{{ dayLabel(row.day).split(' ')[1] }}</span></span>
+                    <span class="text-muted-foreground whitespace-nowrap">{{ dayShort(row.day) }}<span class="ml-1 hidden sm:inline">{{ daySuffix(row.day) }}</span></span>
                     <div class="relative h-9 border-b">
                         <button
                             v-for="(s, i) in row.parts"
-                            :key="i"
+                           :key="i"
                             type="button"
                             class="absolute inset-y-0 flex items-center border-r-2 border-background hover:brightness-110"
-                            :style="style(s, row)"
-                            :aria-label="`${dayLabel(row.day)} ${label(s)} ${span(s)}`"
-                            :tabindex="s.type === 'unknown' ? -1 : 0"
+                           :style="style(s, row)"
+                           :aria-label="`${dayLabel(row.day)} ${label(s)} ${span(s)}`"
+                           :tabindex="s.type === 'unknown' ? -1 : 0"
                             @pointerenter="show($event, s)"
                             @pointerleave="tip = null"
                             @focus="show($event, s)"
                             @blur="tip = null">
                             <span
-                                :class="['block w-full', { unknown: 'hatch-unknown h-6', online: 'h-1.5 rounded-full bg-(--idle)', game: 'h-6 rounded', hidden: 'hatch-hidden h-6 rounded' }[s.type]]"
-                                :style="s.type === 'game' || s.type === 'hidden' ? { backgroundColor: color(s) } : {}" />
+                               :class="['block w-full', { unknown: 'hatch-unknown h-6', online: 'h-1.5 rounded-full bg-(--idle)', game: 'h-6 rounded', hidden: 'hatch-hidden h-6 rounded' }[s.type]]"
+                               :style="s.type === 'game' || s.type === 'hidden' ? { backgroundColor: color(s) } : {}" />
                         </button>
                     </div>
-                    <span class="hidden text-right sm:block" :title="row.hidden ? `其中隐身推断约 ${duration(row.hidden)}` : undefined">
-                        {{ row.game >= 60 ? duration(row.game) : row.unknown > 600 ? '没记录到' : '没玩' }}
+                    <span class="hidden text-right sm:block" :title="row.hidden ? t('其中隐身推断约 {d}', { d: duration(row.hidden) }) : undefined">
+                        {{ row.game >= 60 ? duration(row.game) : row.unknown > 600 ? t('没记录到') : t('没玩') }}
                     </span>
                 </template>
                 <span />
                 <div class="text-muted-foreground flex justify-between pt-1 text-xs" aria-hidden="true">
-                    <span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ h }}时</span>
+                    <span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ h }}:00</span>
                 </div>
             </div>
 
-            <h3 class="mt-6 mb-1 font-semibold">游玩记录</h3>
-            <p v-if="!sessions.length" class="text-muted-foreground py-3">这段时间没有记录到游玩。</p>
+            <h3 class="mt-6 mb-1 font-semibold">{{ t('游玩记录') }}</h3>
+            <p v-if="!sessions.length" class="text-muted-foreground py-3">{{ t('这段时间没有记录到游玩。') }}</p>
             <table v-else class="w-full">
                 <thead class="text-muted-foreground text-left">
-                    <tr class="border-b"><th class="py-2 font-medium">游戏</th><th class="font-medium">开始</th><th class="font-medium">结束</th><th class="text-right font-medium">时长</th></tr>
+                    <tr class="border-b"><th class="py-2 font-medium">{{ t('游戏') }}</th><th class="font-medium">{{ t('开始') }}</th><th class="font-medium">{{ t('结束') }}</th><th class="text-right font-medium">{{ t('时长') }}</th></tr>
                 </thead>
                 <tbody>
                     <tr v-for="s in sessions.slice(0, 100)" :key="s.start + s.type" class="border-b last:border-b-0">
                         <td class="py-2 pr-2">
                             <span :class="['mr-2 inline-block size-3 rounded-[3px] align-[-1px]', s.type === 'hidden' ? 'hatch-hidden' : '']" :style="{ backgroundColor: color(s) }" />{{ s.game }}
-                            <span v-if="s.type === 'hidden'" class="text-muted-foreground">隐身，推断</span>
+                            <span v-if="s.type === 'hidden'" class="text-muted-foreground">{{ t('隐身，推断') }}</span>
                         </td>
-                        <td class="whitespace-nowrap">{{ dayLabel(s.start).split(' ')[0] }} {{ clock(s.start) }}</td>
-                        <td>{{ data.now - s.end < GAP ? '进行中' : clock(s.end) }}</td>
-                        <td class="text-right whitespace-nowrap">{{ s.type === 'hidden' ? '约 ' : '' }}{{ duration(s.end - s.start) }}</td>
+                        <td class="whitespace-nowrap">{{ dayShort(s.start) }} {{ clock(s.start) }}</td>
+                        <td>{{ data.now - s.end < GAP ? t('进行中') : clock(s.end) }}</td>
+                        <td class="text-right whitespace-nowrap">{{ length(s) }}</td>
                     </tr>
                 </tbody>
             </table>
         </template>
-        <div
-            v-if="tip"
-            role="tooltip"
-            class="bg-popover text-popover-foreground pointer-events-none fixed z-50 max-w-64 -translate-x-1/2 -translate-y-full rounded-md border px-3 py-2 shadow-md"
-            :style="{ left: `${tip.x}px`, top: `${tip.y - 4}px` }">
+        <Tip :at="tip">
             <p class="font-semibold">{{ span(tip.s) }}</p>
             <p class="text-muted-foreground">{{ label(tip.s) }}</p>
-        </div>
+        </Tip>
     </div>
 </template>

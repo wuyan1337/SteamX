@@ -91,7 +91,7 @@ for k in range(5):
 events += [
     (A, "hidden", NOW - 1.5 * D, {"appid": 438100, "game": "VRChat", "start": NOW - 1.6 * D, "end": NOW - 1.5 * D, "strong": True}),
     (A, "achievement", NOW - 2 * H, {"appid": 730, "name": "全新的开始", "description": "完成第一场比赛", "unlocked_at": NOW - 2 * H}),
-    (A, "comment_added", NOW - 5 * H, {"item": "1", "author": "Kestrel", "text": "昨晚那把 <b>太离谱</b> 了\n下次再来"}),
+    (A, "comment_added", NOW - 5 * H, {"item": "1", "author": "Kestrel", "text": "昨晚那把太离谱了\n下次再来"}),
     (A, "friend_added", NOW - 26 * H, {"friend": sid(3), "since": 0}),
     (A, "friend_removed", NOW - 30 * H, {"friend": sid(4), "since": 0}),
     (A, "level", NOW - 50 * H, {"old": 56, "new": 57}),
@@ -101,10 +101,22 @@ for e in sorted(events, key=lambda e: e[2]):
     event(e[0], e[1], e[2], **e[3])
 for n in range(12):
     con.execute("INSERT INTO achievements VALUES (?, ?, ?, ?, ?, ?)", (A, list(GAMES)[n % 4], f"a{n}", f"成就 {n + 1}", "一段说明文字", int(NOW - n * D)))
-c._sync_items(A, "comment", Page([Item("1", NOW - 5 * H, {"author": "Kestrel", "author_id": sid(1), "text": "昨晚那把 <b>太离谱</b> 了"})], True))
+c._sync_items(A, "comment", Page([Item("1", NOW - 30 * H, {"author": "Mochi", "author_id": sid(4), "text": "周末还打吗 <3"})], True))
 c._sync_items(A, "review", Page([Item("105600", None, {"appid": 105600, "recommended": True, "text": "玩了三遍还想玩", "hours": "300"})], True))
 c._sync_items(A, "group", Page([Item("1", None, {}), Item("2", None, {})], True))
 con.execute("INSERT INTO groups VALUES ('1', '周末开黑小队', 'x', NULL)")
+# 三个互相认识的小圈子
+for ring in ((1, 2, 3, 4), (5, 6, 7, 8), (10, 11, 3)):
+    for x in ring:
+        for y in ring:
+            if x != y:
+                con.execute("INSERT OR IGNORE INTO friend_edges (steamid, friend, since, first_seen) VALUES (?, ?, 0, 0)", (sid(x), sid(y)))
+for i in range(1, len(NAMES)):
+    con.execute("INSERT INTO playtime_log VALUES (?, ?, ?, ?, NULL)", (sid(i), list(GAMES)[i % 8], NOW - 40 * D, 5000))
+    con.execute("INSERT INTO playtime_log VALUES (?, ?, ?, ?, NULL)", (sid(i), list(GAMES)[i % 8], NOW - H, 5000 + 1700 // i))
+con.execute("UPDATE profiles SET tags = ?, note = ? WHERE steamid = ?", (json.dumps(["同学"], ensure_ascii=False), "周末常一起玩", sid(1)))
+for n in range(6):
+    event(A, "badge_added", NOW - 6 * H - n, item=str(n), appid=list(GAMES)[n], level=1, past=True)
 auth = Auth(con, tmp)
 con.execute("UPDATE auth SET password = ?", (PasswordHasher().hash("demo-password"),))
 c.last_poll = NOW

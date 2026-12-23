@@ -32,12 +32,12 @@
     <main class="flex min-h-dvh items-center justify-center p-6">
         <form class="w-full max-w-xs" @submit.prevent="submit">
             <img src="/favicon.svg" alt="" class="mb-4 size-10" />
-            <h1 class="mb-6 text-xl font-semibold">登录 SteamX</h1>
-            <label for="password" class="mb-1.5 block font-medium">密码</label>
+            <h1 class="mb-6 text-xl font-semibold">{{ t('登录 SteamX') }}</h1>
+            <label for="password" class="mb-1.5 block font-medium">{{ t('密码') }}</label>
             <Input id="password" v-model="password" type="password" autocomplete="current-password" autofocus required />
             <p v-if="error" role="alert" class="text-destructive mt-2">{{ error }}</p>
-            <Button type="submit" class="mt-4 w-full" :disabled="busy">登录</Button>
-            <p class="text-muted-foreground mt-4">第一次登录用安装完成时显示的随机密码。忘记密码时，在服务器的 steamx 目录运行：<code class="mt-1 block break-all">docker compose exec steamx steamx reset-password</code></p>
+            <Button type="submit" class="mt-4 w-full" :disabled="busy">{{ t('登录') }}</Button>
+            <p class="text-muted-foreground mt-4"><span>{{ t('第一次登录用安装完成时显示的随机密码。忘记密码时，在服务器的 steamx 目录运行：') }}</span><code class="mt-1 block break-all">docker compose exec steamx steamx reset-password</code></p>
         </form>
     </main>
 </template>

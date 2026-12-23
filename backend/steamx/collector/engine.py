@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
 FRIEND_JOBS = ("library", "friends", "bans")
 API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups")
-COMMUNITY_JOBS = ("details", "comments", "screenshots", "reviews", "group_names")
+COMMUNITY_JOBS = ("details", "comments", "screenshots", "reviews", "group_names", "aliases", "artworks", "guides")
 BAN_FIELDS = ("CommunityBanned", "VACBanned", "NumberOfVACBans", "NumberOfGameBans", "EconomyBan")
 
 ACH_PRIVATE = -1  # achievement_checks.total：这款游戏的成就未公开
@@ -121,10 +121,11 @@ class Collector:
         self.con.execute("UPDATE presence_spans SET is_open = 0 WHERE is_open AND steamid IN "
                          "(SELECT steamid FROM profiles WHERE NOT active)")
 
-    def _event(self, steamid: str, kind: str, **data: Any) -> None:
+    def _event(self, steamid: str, kind: str, *, when: float | None = None, **data: Any) -> None:
+        """when：Steam 给出的真实时间；没有就用发现的时间。"""
         self.con.execute(
             "INSERT INTO events (steamid, kind, at, data) VALUES (?, ?, ?, ?)",
-            (steamid, kind, self.clock(), json.dumps(data, ensure_ascii=False)),
+            (steamid, kind, when or self.clock(), json.dumps(data, ensure_ascii=False)),
         )
 
     # ---- 状态 ------------------------------------------------------------
@@ -328,6 +329,8 @@ class Collector:
                     self._ensure_profile(friend, "friend")
                     if (edge is None and not first_time) or (edge and edge["removed_at"]):
                         self._event(steamid, "friend_added", friend=friend, since=since)
+                    elif edge is None and since:  # 第一次读取：按成为好友的真实时间补进动态
+                        self._event(steamid, "friend_added", when=since, friend=friend, since=since, past=True)
                 self.con.execute(
                     """INSERT INTO friend_edges (steamid, friend, since, first_seen) VALUES (?, ?, ?, ?)
                        ON CONFLICT DO UPDATE SET since = excluded.since, misses = 0, removed_at = NULL
@@ -386,9 +389,10 @@ class Collector:
                         "INSERT OR IGNORE INTO achievements VALUES (?, ?, ?, ?, ?, ?)",
                         (steamid, appid, a["apiname"], a.get("name") or a["apiname"], a.get("description") or None, at),
                     ).rowcount
-                    if new and row["checked"] not in (None, ACH_PRIVATE):
-                        self._event(steamid, "achievement", appid=appid, name=a.get("name") or a["apiname"],
-                                    description=a.get("description") or None, unlocked_at=at)
+                    past = {"past": True} if row["checked"] in (None, ACH_PRIVATE) else {}
+                    if new and (at or not past):
+                        self._event(steamid, "achievement", when=at, appid=appid, name=a.get("name") or a["apiname"],
+                                    description=a.get("description") or None, unlocked_at=at, **past)
                 self.con.execute("INSERT OR REPLACE INTO achievement_checks VALUES (?, ?, ?, ?)",
                                  (steamid, appid, self.clock(), total))
 
@@ -431,7 +435,9 @@ class Collector:
                 (steamid, kind, item.id, item.at, data, now),
             )
             if not first and (row is None or row["removed_at"]):
-                self._event(steamid, f"{kind}_added", item=item.id, **item.data)
+                self._event(steamid, f"{kind}_added", when=item.at, item=item.id, **item.data)
+            elif first and item.at:
+                self._event(steamid, f"{kind}_added", when=item.at, item=item.id, past=True, **item.data)
         if page.complete:
             present = {i.id for i in page.items}
             for item_id, row in old.items():
@@ -463,6 +469,10 @@ class Collector:
                 await self._group_names(steamid)
             elif kind == "details":
                 self._save_details(row, await self.community.details(steamid))
+            elif kind == "aliases":
+                names = await self.community.aliases(steamid)
+                self.con.execute("UPDATE profiles SET aliases = ? WHERE steamid = ?",
+                                 (json.dumps([n for n in names if n != row["name"]], ensure_ascii=False), steamid))
             else:
                 page = await getattr(self.community, kind)(steamid)
                 with transaction(self.con):

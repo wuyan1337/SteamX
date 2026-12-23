@@ -27,9 +27,9 @@
 
 <template>
     <form class="grid max-w-sm gap-3" @submit.prevent="change">
-        <label v-if="!known" class="grid gap-1.5">当前密码<Input v-model="old" type="password" autocomplete="current-password" required /></label>
-        <label class="grid gap-1.5">新密码（至少 10 位）<Input v-model="next" type="password" autocomplete="new-password" minlength="10" required /></label>
+        <label v-if="!known" class="grid gap-1.5">{{ t('当前密码') }}<Input v-model="old" type="password" autocomplete="current-password" required /></label>
+        <label class="grid gap-1.5">{{ t('新密码（至少 10 位）') }}<Input v-model="next" type="password" autocomplete="new-password" minlength="10" required /></label>
         <p v-if="error" role="alert" class="text-destructive">{{ error }}</p>
-        <div class="flex gap-2"><Button type="submit">修改密码</Button><slot /></div>
+        <div class="flex gap-2"><Button type="submit">{{ t('修改密码') }}</Button><slot /></div>
     </form>
 </template>

@@ -92,6 +92,34 @@ MIGRATIONS = [
     CREATE TABLE sessions (token TEXT PRIMARY KEY, expires_at REAL NOT NULL) WITHOUT ROWID;
     """,
     "CREATE TABLE pauses (source TEXT PRIMARY KEY, until REAL NOT NULL) WITHOUT ROWID;",
+    """
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    ALTER TABLE profiles ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE profiles ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE profiles ADD COLUMN aliases TEXT;
+    -- 只有用户改过的分组才存；没改过时每次按最新好友关系重算
+    CREATE TABLE circles (
+        id INTEGER PRIMARY KEY, target TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, name TEXT, hub TEXT
+    );
+    CREATE TABLE circle_members (
+        target TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, friend TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE,
+        circle INTEGER REFERENCES circles ON DELETE SET NULL, PRIMARY KEY (target, friend)
+    ) WITHOUT ROWID;
+    -- 带真实时间的旧内容补进动态
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, 'friend_added', since, json_object('friend', friend, 'since', since, 'past', json('true')) FROM friend_edges e
+        WHERE since > 0 AND removed_at IS NULL AND steamid IN (SELECT steamid FROM profiles WHERE role = 'target')
+          AND NOT EXISTS (SELECT 1 FROM events v WHERE v.steamid = e.steamid AND v.kind = 'friend_added' AND json_extract(v.data, '$.friend') = e.friend);
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, 'achievement', unlocked_at, json_object('appid', appid, 'name', name, 'description', description,
+          'unlocked_at', unlocked_at, 'past', json('true')) FROM achievements a
+        WHERE unlocked_at > 0 AND NOT EXISTS (SELECT 1 FROM events v WHERE v.steamid = a.steamid AND v.kind = 'achievement'
+          AND json_extract(v.data, '$.appid') = a.appid AND json_extract(v.data, '$.name') = a.name);
+    INSERT INTO events (steamid, kind, at, data)
+        SELECT steamid, kind || '_added', at, json_set(data, '$.item', item_id, '$.past', json('true')) FROM items i
+        WHERE at > 0 AND removed_at IS NULL AND kind IN ('badge', 'comment') AND NOT EXISTS (SELECT 1 FROM events v
+          WHERE v.steamid = i.steamid AND v.kind = i.kind || '_added' AND json_extract(v.data, '$.item') = i.item_id);
+    """,
 ]
 
 

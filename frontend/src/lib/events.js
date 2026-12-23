@@ -1,8 +1,9 @@
 import {
-    Award, BadgeCheck, Camera, EyeOff, Gamepad2, Lock, LogIn, LogOut, MessageSquare, MessageSquareX, ShieldAlert,
+    Award, BadgeCheck, BookOpen, Camera, EyeOff, Gamepad2, Image, Lock, LogIn, LogOut, MessageSquare, MessageSquareX, ShieldAlert,
     ThumbsUp, Trophy, UserMinus, UserPen, UserPlus, Users
 } from '@lucide/vue';
 import { clock, dateTime, duration } from './format';
+import { lang, t } from './i18n';
 
 export const FILTERS = [
     { key: '', label: '全部' },
@@ -11,51 +12,82 @@ export const FILTERS = [
     { key: 'achievement,badge_added,level', label: '成就徽章' },
     { key: 'friend_added,friend_removed,group_added,group_removed', label: '好友群组' },
     {
-        key: 'comment_added,comment_removed,screenshot_added,screenshot_removed,review_added,review_removed',
-        label: '评论截图'
+        key: 'comment_added,comment_removed,artwork_added,artwork_removed,guide_added,guide_removed,screenshot_added,screenshot_removed,review_added,review_removed',
+        label: '社区内容'
     },
     { key: 'profile,privacy,bans', label: '资料' }
 ];
 
 const FIELDS = { name: '昵称', avatar: '头像', visibility: '资料可见性', summary: '个人简介', custom_url: '自定义链接' };
 const VISIBILITY = { 1: '私密', 2: '仅好友', 3: '公开' };
-const shown = (field, v) => (field === 'visibility' ? (VISIBILITY[v] ?? v) : v || '空');
+const STEAM_BADGES = { 1: '获得 Steam 服役 {n} 年徽章', 2: '获得 Steam 社区徽章（{n} 级）', 13: '获得游戏收藏家徽章（{n} 款游戏）' };
+const shown = (field, v) => (field === 'visibility' ? t(VISIBILITY[v] ?? '未知') : v || t('空'));
 
 /** 返回 { icon, text, detail, link }；全部作为纯文本渲染。 */
 export function describe(e) {
     const d = e.data;
-    const item = (icon, what, detail, link) => ({ icon, text: what, detail, link });
+    const item = (icon, text, detail, link) => ({ icon, text, detail, link });
+    const file = `https://steamcommunity.com/sharedfiles/filedetails/?id=${d.item}`;
+    const game = d.game ?? t('某个游戏');
     switch (e.kind) {
-        case 'online': return item(LogIn, '上线');
-        case 'offline': return item(LogOut, '下线');
+        case 'online': return item(LogIn, t('上线'));
+        case 'offline': return item(LogOut, t('下线'));
         case 'game':
-            if (!d.new) return item(Gamepad2, `退出 ${d.old}`);
-            return item(Gamepad2, d.old ? `从 ${d.old} 换到 ${d.new}` : `开始玩 ${d.new}`);
+            if (!d.new) return item(Gamepad2, t('退出 {game}', { game: d.old }));
+            return item(Gamepad2, d.old ? t('从 {a} 换到 {b}', { a: d.old, b: d.new }) : t('开始玩 {game}', { game: d.new }));
         case 'hidden':
-            return item(EyeOff, `显示离线时玩了 ${d.game ?? '某个游戏'}`,
-                `推断约 ${duration(d.end - d.start)}，大概在 ${clock(d.start)}–${clock(d.end)}${d.strong ? '，有两种依据' : ''}`);
-        case 'achievement':
-            return item(Trophy, `解锁成就“${d.name}”`, [d.game, d.description, d.unlocked_at && dateTime(d.unlocked_at)].filter(Boolean).join(' · '));
-        case 'level': return item(BadgeCheck, `Steam 等级 ${d.old} → ${d.new}`);
-        case 'badge_added': return item(Award, d.appid ? `获得 ${d.game ?? '游戏'} 徽章（${d.level} 级）` : `获得 Steam 徽章（${d.level} 级）`);
-        case 'friend_added': return item(UserPlus, `新增好友 ${d.friend_name}`);
-        case 'friend_removed': return item(UserMinus, `与 ${d.friend_name} 不再是好友`, '看不出是谁删除的，也可能是对方账号变化');
-        case 'group_added': return item(Users, `加入群组 ${d.name ?? '（名称待获取）'}`);
-        case 'group_removed': return item(Users, `离开群组 ${d.name ?? '（未知）'}`);
-        case 'comment_added': return item(MessageSquare, `${d.author} 在主页留言`, d.text);
-        case 'comment_removed': return item(MessageSquareX, `${d.author} 的留言消失了`, d.text);
-        case 'screenshot_added':
-            return item(Camera, '发布截图', d.title, `https://steamcommunity.com/sharedfiles/filedetails/?id=${d.item}`);
-        case 'screenshot_removed': return item(Camera, '截图消失了', d.title);
-        case 'review_added': return item(ThumbsUp, `${d.recommended ? '推荐' : '不推荐'} ${d.game ?? '一款游戏'}`, d.text);
-        case 'review_removed': return item(ThumbsUp, `删除了 ${d.game ?? '一款游戏'} 的评测`, d.text);
+            return item(EyeOff, t('显示离线时玩了 {game}', { game }),
+                t('推断约 {d}，大概在 {a}–{b}', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end) }));
+        case 'achievement': return item(Trophy, t('解锁成就“{name}”', { name: d.name }), [d.game, d.description].filter(Boolean).join(' · '));
+        case 'level': return item(BadgeCheck, t('Steam 等级 {a} → {b}', { a: d.old, b: d.new }));
+        case 'badge_added':
+            return item(Award, d.appid ? t('获得 {game} 徽章（{n} 级）', { game, n: d.level }) : t(STEAM_BADGES[d.badgeid] ?? '获得 Steam 活动徽章', { n: d.level }));
+        case 'friend_added': return item(UserPlus, t('和 {name} 成为好友', { name: d.friend_name }));
+        case 'friend_removed': return item(UserMinus, t('与 {name} 不再是好友', { name: d.friend_name }), t('看不出是谁删除的，也可能是对方账号变化'));
+        case 'group_added': return item(Users, t('加入群组 {name}', { name: d.name ?? '' }));
+        case 'group_removed': return item(Users, t('离开群组 {name}', { name: d.name ?? '' }));
+        case 'comment_added': return item(MessageSquare, t('{name} 在主页留言', { name: d.author }), d.text);
+        case 'comment_removed': return item(MessageSquareX, t('{name} 的留言消失了', { name: d.author }), d.text);
+        case 'screenshot_added': return item(Camera, t('发布截图'), [d.game, d.title].filter(Boolean).join(' · '), file);
+        case 'screenshot_removed': return item(Camera, t('截图消失了'), d.title);
+        case 'artwork_added': return item(Image, t('发布作品'), d.title, file);
+        case 'artwork_removed': return item(Image, t('作品消失了'), d.title);
+        case 'guide_added': return item(BookOpen, t('发布指南'), d.title, file);
+        case 'guide_removed': return item(BookOpen, t('指南消失了'), d.title);
+        case 'review_added': return item(ThumbsUp, d.recommended ? t('推荐 {game}', { game }) : t('不推荐 {game}', { game }), d.text);
+        case 'review_removed': return item(ThumbsUp, t('{game} 的评测消失了', { game }), d.text);
         case 'privacy':
-            return item(Lock, `${{ playtime: '游戏时长', friends: '好友列表' }[d.item]}${d.public ? '变为公开' : '变为不公开'}`);
-        case 'bans': return item(ShieldAlert, '封禁记录有变化',
-            `VAC ${d.old.NumberOfVACBans ?? 0} → ${d.new.NumberOfVACBans ?? 0}，游戏封禁 ${d.old.NumberOfGameBans ?? 0} → ${d.new.NumberOfGameBans ?? 0}`);
+            return item(Lock, { playtime: d.public ? t('公开了游戏时长') : t('不再公开游戏时长'), friends: d.public ? t('公开了好友列表') : t('不再公开好友列表') }[d.item]);
+        case 'bans': return item(ShieldAlert, t('封禁记录有变化'), t('VAC 封禁 {a} → {b} 次，游戏封禁 {c} → {d} 次', {
+            a: d.old.NumberOfVACBans ?? 0, b: d.new.NumberOfVACBans ?? 0, c: d.old.NumberOfGameBans ?? 0, d: d.new.NumberOfGameBans ?? 0 }));
         case 'profile':
-            return item(UserPen, `修改了${FIELDS[d.field] ?? d.field}`,
+            return item(UserPen, t('修改了{field}', { field: t(FIELDS[d.field] ?? d.field) }),
                 d.field === 'avatar' ? null : `${shown(d.field, d.old)} → ${shown(d.field, d.new)}`);
         default: return item(BadgeCheck, e.kind);
     }
+}
+
+const MERGE = {
+    achievement: [Trophy, '解锁 {n} 个成就', (d) => d.game],
+    badge_added: [Award, '获得 {n} 个徽章', (d) => d.game ?? 'Steam'],
+    friend_added: [UserPlus, '新增 {n} 位好友', (d) => d.friend_name],
+    group_added: [Users, '加入 {n} 个群组', (d) => d.name],
+    screenshot_added: [Camera, '发布 {n} 张截图', (d) => d.game ?? d.title]
+};
+
+/** 同一天里同一个人连续三条以上的同类动态合成一条，点开再看明细。 */
+export function condense(events) {
+    const out = [];
+    for (const e of events) {
+        const last = out.at(-1);
+        if (last && MERGE[e.kind] && last.kind === e.kind && last.steamid === e.steamid) last.all.push(e);
+        else out.push({ ...e, all: [e] });
+    }
+    return out.flatMap((g) => {
+        if (g.all.length < 3) return g.all.map((e) => ({ ...e, view: describe(e) }));
+        const [icon, text, label] = MERGE[g.kind];
+        const names = [...new Set(g.all.map((e) => label(e.data)).filter(Boolean))];
+        const detail = names.slice(0, 5).join(lang.value === 'zh' ? '、' : ', ') + (names.length > 5 ? '…' : '');
+        return [{ ...g, view: { icon, text: t(text, { n: g.all.length }), detail }, more: g.all.map((e) => ({ id: e.id, at: e.at, view: describe(e) })) }];
+    });
 }

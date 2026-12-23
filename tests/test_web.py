@@ -126,7 +126,7 @@ def test_data_endpoints(web, world, monkeypatch):  # noqa: F811
     login(web)
     people = {p["steamid"]: p for p in web.get("/api/people").json()}
     assert people[A]["status"] == "game" and people[A]["game"] == "CS2" and people[A]["role"] == "target"
-    assert {e["kind"] for e in web.get(f"/api/events?steamid={A}").json()} == {"game", "online", "achievement"}
+    assert {e["kind"] for e in web.get(f"/api/events?steamid={A}").json()} == {"game", "online", "achievement", "friend_added"}
     base = f"/api/profiles/{A}"
     assert web.get(base).json()["friends"] == 1
     assert web.get(base + "/timeline").json()["spans"][-1]["game"] == "CS2"

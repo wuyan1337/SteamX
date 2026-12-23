@@ -1,7 +1,6 @@
 """网页接口。所有处理函数都是 async 且不在事务中 await，与采集共用一个事件循环和数据库连接。"""
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import logging
@@ -11,16 +10,20 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .. import config, db
+from ..analysis.stats import play_stats
 from ..analysis.store import hidden_play, partners, presence
 from ..collector.engine import Collector
+from ..providers import Providers
 from ..steam.api import InvalidKey, SteamClient, SteamError, TargetNotFound
 from ..steam.community import CommunityClient
+from . import extras
 from .auth import COOKIE, TTL, Auth
 
 PROBE_ID = "76561197960287930"  # Steam 文档里的示例账号，只用来验证 Key
@@ -42,17 +45,24 @@ async def supervise(collector: Collector) -> None:
         await collector.idle(60)
 
 
-def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST) -> FastAPI:
+def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST,
+               providers: Providers | None = None) -> FastAPI:
     con = collector.con
+    recent: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+    def together(steamid: str) -> list[dict[str, Any]]:
+        """最近 30 天可能一起玩的人。好友多时计算较慢，缓存两分钟。"""
+        now = time.time()
+        if steamid not in recent or recent[steamid][0] < now - 120:
+            for old in [k for k, v in recent.items() if v[0] < now - 120]:
+                del recent[old]
+            recent[steamid] = (now, partners(con, steamid, now - 30 * 86400, now))
+        return recent[steamid][1]
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(supervise(collector)) if collect else None
-        yield
-        if task:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        async with extras.running(*((supervise(collector), extras.maintain(collector)) if collect else ())):
+            yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -147,7 +157,7 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
 
     @app.get("/api/events")
     async def events(steamid: str | None = None, kinds: str | None = None, circle: str | None = None,
-                     before: int | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 80) -> list[dict[str, Any]]:
+                     before: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 80) -> list[dict[str, Any]]:
         where, args = ["1"], []
         if steamid:
             where.append("e.steamid = ?")
@@ -160,11 +170,15 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
             where.append(f"e.kind IN ({','.join('?' * len(names))})")
             args += names
         if before:
-            where.append("e.id < ?")
-            args.append(before)
+            try:
+                at, last = before.split("_")
+                args += [float(at), int(last)]
+            except ValueError:
+                raise HTTPException(400, "分页参数不对") from None
+            where.append("(e.at, e.id) < (?, ?)")
         rows = con.execute(
             f"""SELECT e.*, p.name, p.avatar, p.role FROM events e JOIN profiles p USING (steamid)
-                WHERE {' AND '.join(where)} ORDER BY e.id DESC LIMIT ?""", (*args, limit)).fetchall()
+                WHERE {' AND '.join(where)} ORDER BY e.at DESC, e.id DESC LIMIT ?""", (*args, limit)).fetchall()
         people = {r["steamid"]: r["name"] for r in con.execute("SELECT steamid, name FROM profiles")}
         out = []
         for r in rows:
@@ -184,6 +198,10 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
     async def profile(steamid: str) -> dict[str, Any]:
         p = dict(profile_or_404(steamid))
         p["bans"] = json.loads(p["bans"]) if p["bans"] else None
+        now = time.time()  # 图表配色跟着游戏走：最近 90 天玩得最多的 7 个，按编号固定
+        p["palette"] = sorted(g["appid"] for g in play_stats(con, steamid, now, 90, ZoneInfo("UTC"))["games"][:7])
+        p["tags"] = json.loads(p["tags"])
+        p["aliases"] = json.loads(p["aliases"]) if p["aliases"] else []
         p["friends"] = con.execute("SELECT COUNT(*) FROM friend_edges WHERE steamid = ? AND removed_at IS NULL", (steamid,)).fetchone()[0]
         p["counts"] = dict(con.execute(
             "SELECT kind, COUNT(*) FROM items WHERE steamid = ? AND removed_at IS NULL GROUP BY kind", (steamid,)).fetchall())
@@ -239,15 +257,17 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         return out
 
     @app.get("/api/profiles/{steamid}/partners")
-    async def together(steamid: str, days: Annotated[int, Query(ge=1, le=90)] = 30) -> list[dict[str, Any]]:
+    async def partner_list(steamid: str) -> list[dict[str, Any]]:
         profile_or_404(steamid)
-        return partners(con, steamid, time.time() - days * 86400, time.time())
+        return together(steamid)
 
     @app.get("/api/profiles/{steamid}/friends")
     async def friends(steamid: str) -> list[dict[str, Any]]:
         profile_or_404(steamid)
-        return [dict(r) for r in con.execute(
-            """SELECT e.friend AS steamid, p.name, p.avatar, e.since, e.removed_at, p.friends_public,
+        played = {p["steamid"]: p for p in together(steamid)}
+        return [{**dict(r), "tags": json.loads(r["tags"]), "together": round(played[r["steamid"]]["seconds"]) if r["steamid"] in played else 0,
+                 "tier": played[r["steamid"]]["tier"] if r["steamid"] in played else None} for r in con.execute(
+            """SELECT e.friend AS steamid, p.name, p.avatar, e.since, e.removed_at, p.friends_public, p.tags, p.note,
                  (SELECT COUNT(*) FROM friend_edges x JOIN friend_edges y ON y.steamid = ?1 AND y.friend = x.friend AND y.removed_at IS NULL
                   WHERE x.steamid = e.friend AND x.removed_at IS NULL) AS mutual
                FROM friend_edges e JOIN profiles p ON p.steamid = e.friend WHERE e.steamid = ?1
@@ -308,6 +328,8 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
                 """SELECT kind, COUNT(*) AS total, SUM(failures > 0) AS failing, MIN(due_at) AS next FROM jobs
                    JOIN profiles USING (steamid) WHERE active GROUP BY kind""")],
         }
+
+    extras.register(app, collector, providers or Providers(collector.cfg.data_dir / "external_keys.json"), profile_or_404, together)
 
     # ---- 前端 ----
     if dist.is_dir():

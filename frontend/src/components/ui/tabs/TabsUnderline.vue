@@ -1,4 +1,5 @@
 <script setup>
+    import { t } from '@/lib/i18n';
     import { TabsContent, TabsIndicator, TabsList, TabsRoot, TabsTrigger } from 'reka-ui';
     import { computed, nextTick, onMounted, onUpdated, ref, toRefs, watch } from 'vue';
     import { usePreferredReducedMotion, useResizeObserver } from '@vueuse/core';
@@ -213,7 +214,7 @@
                 variant="ghost"
                 size="icon-sm"
                 class="mx-0.5 text-muted-foreground disabled:bg-transparent disabled:text-muted-foreground/30 aria-disabled:bg-transparent aria-disabled:text-muted-foreground/30 data-[disabled]:bg-transparent data-[disabled]:text-muted-foreground/30"
-                :aria-label="'向左滚动'"
+                :aria-label="t('向左滚动')"
                 :disabled="!canScrollLeft"
                 @click="scrollTabs(-1)">
                 <ChevronLeft aria-hidden="true" />
@@ -256,7 +257,7 @@
                 variant="ghost"
                 size="icon-sm"
                 class="mx-0.5 text-muted-foreground disabled:bg-transparent disabled:text-muted-foreground/30 aria-disabled:bg-transparent aria-disabled:text-muted-foreground/30 data-[disabled]:bg-transparent data-[disabled]:text-muted-foreground/30"
-                :aria-label="'向右滚动'"
+                :aria-label="t('向右滚动')"
                 :disabled="!canScrollRight"
                 @click="scrollTabs(1)">
                 <ChevronRight aria-hidden="true" />

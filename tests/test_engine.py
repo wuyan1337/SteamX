@@ -93,7 +93,14 @@ def go(c, world, seconds, step=60):
 
 
 def kinds(c, s=A):
-    return [r[0] for r in c.con.execute("SELECT kind FROM events WHERE steamid = ? ORDER BY id", (s,))]
+    """新发现的动态，不含首次读取时补录的旧内容。"""
+    return [r[0] for r in c.con.execute(
+        "SELECT kind FROM events WHERE steamid = ? AND json_extract(data, '$.past') IS NULL ORDER BY id", (s,))]
+
+
+def past(c, s=A):
+    return [tuple(r) for r in c.con.execute(
+        "SELECT kind, at FROM events WHERE steamid = ? AND json_extract(data, '$.past') ORDER BY id", (s,))]
 
 
 def spans(c, s=A):

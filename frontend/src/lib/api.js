@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) {
     onUnauthorized = fn;
@@ -12,10 +14,10 @@ export async function api(path, { method = 'GET', body } = {}) {
             body: body ? JSON.stringify(body) : undefined
         });
     } catch {
-        throw new Error('连不上 SteamX 服务');
+        throw new Error(t('连不上 SteamX 服务'));
     }
     const data = await resp.json().catch(() => null);
     if (resp.status === 401) onUnauthorized();
-    if (!resp.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `请求失败（${resp.status}）`);
+    if (!resp.ok) throw new Error(typeof data?.detail === 'string' ? t(data.detail) : t('请求失败（{n}）', { n: resp.status }));
     return data;
 }
