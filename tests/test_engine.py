@@ -31,6 +31,7 @@ class World:
         self.requests = 0
         self.files: list[str] = []  # 截图
         self.cs2, self.wish, self.frame = None, {}, None
+        self.shared = {}  # 借来的游戏
 
     def player(self, s, **kw):
         self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
@@ -82,7 +83,7 @@ class World:
             return httpx.Response(200, json={"playerstats": {"success": True, "achievements": [
                 {"apiname": "A1", "achieved": int(self.achieved), "unlocktime": int(self.now), "name": "First", "description": ""},
                 {"apiname": "A2", "achieved": 0, "unlocktime": 0, "name": "Second"}]}})
-        games = self.games.get(q["steamid"])
+        games = self.shared.get(q["steamid"], {}) if "RecentlyPlayed" in path else self.games.get(q["steamid"])
         body = {} if games is None else {"game_count": len(games), "games": [
             {"appid": a, "name": f"G{a}", "playtime_forever": m, "rtime_last_played": 0} for a, m in games.items()]}
         return httpx.Response(200, json={"response": body})
@@ -535,3 +536,23 @@ def test_library_calls_survive_restart(world):
     go(c, world, 60)
     assert len(c.library_calls) == 1
     assert len(Collector(c.con, c.client, c.cfg, c.clock).library_calls) == 1
+
+
+def test_borrowed_games_count_but_are_not_in_the_library(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A], world.shared[A] = {730: 100}, {900: 40}  # 40 分钟是以前玩的，只作基线
+    go(c, world, 4 * 3600)
+    assert kinds(c) == []
+    for m in range(30, 91, 30):
+        world.shared[A] = {900: 40 + m}
+        go(c, world, 1800)
+    rows = [json.loads(r[0]) for r in c.con.execute("SELECT data FROM events WHERE kind = 'hidden'")]
+    assert [r["game"] for r in rows] == ["G900"] and "game_added" not in kinds(c)
+    world.shared[A][901] = 30  # 之后新借的从 0 起算
+    go(c, world, 600)
+    assert c.con.execute("SELECT COUNT(*) FROM playtime_log WHERE appid = 901 AND minutes = 0").fetchone()[0] == 1
+    world.shared[A] = {}  # 两周没玩就不再返回，不影响已有记录
+    go(c, world, 600)
+    assert "game_removed" not in kinds(c)

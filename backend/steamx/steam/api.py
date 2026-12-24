@@ -149,6 +149,14 @@ class SteamClient:
             return None  # 未公开时 Steam 返回空的 response
         return data.get("games", [])
 
+    async def recent_games(self, steamid: str) -> list[dict[str, Any]]:
+        """两周内玩过的游戏，包括家庭共享等不在自己库里的。"""
+        try:
+            data = (await self._call("IPlayerService/GetRecentlyPlayedGames/v1", {"steamid": steamid})).get("response", {})
+        except PrivateData:
+            return []
+        return data.get("games", [])
+
     async def badges(self, steamid: str) -> dict[str, Any] | None:
         try:
             data = (await self._call("IPlayerService/GetBadges/v1", {"steamid": steamid})).get("response", {})

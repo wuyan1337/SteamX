@@ -370,6 +370,10 @@ class Collector:
         self.library_calls.append(self.clock())
         self.con.execute("INSERT INTO library_calls VALUES (?)", (self.clock(),))
         games = await self.client.owned_games(steamid)
+        owned = {int(g["appid"]) for g in games or []}
+        shared = []  # 家庭共享等不在自己库里的游戏，只给目标多读一次
+        if games and profile["role"] == "target":
+            shared = [g for g in await self.client.recent_games(steamid) if int(g["appid"]) not in owned]
         now = self.clock()
         with transaction(self.con):
             if not self._exists(steamid):
@@ -392,7 +396,8 @@ class Collector:
                 return  # 不记为有效检查，也不把时长归零
             last_check = self.con.execute("SELECT MAX(at) FROM library_checks WHERE steamid = ?", (steamid,)).fetchone()[0]
             grew = False
-            for g in games:
+            shared_check = self.con.execute("SELECT at FROM item_syncs WHERE steamid = ? AND kind = 'shared'", (steamid,)).fetchone()
+            for g in [*games, *shared]:
                 appid, minutes = int(g["appid"]), int(g.get("playtime_forever", 0))
                 played = int(g.get("rtime_last_played", 0)) or None
                 if g.get("name"):
@@ -404,15 +409,17 @@ class Collector:
                 prev = known.get(appid)
                 if prev is None and not minutes:
                     continue
-                if prev is None and last_check and minutes * 60 <= now - last_check + SYNC_LAG:
+                seen = last_check if appid in owned else shared_check and shared_check[0]
+                if prev is None and seen and minutes * 60 <= now - seen + SYNC_LAG:
                     # 新出现且时长合理：从 0 起算；时长过大的多半是刚取消隐藏，只作基线
-                    self._playtime(steamid, appid, last_check, 0, None)
+                    self._playtime(steamid, appid, seen, 0, None)
                 if prev is None or prev["minutes"] != minutes or prev["last_played"] != played:
                     self._playtime(steamid, appid, now, minutes, played)
                 if prev is not None and minutes > prev["minutes"]:
                     grew = True
             if profile["role"] == "target" and games:
-                self._sync_library(steamid, [int(g["appid"]) for g in games])
+                self._sync_library(steamid, sorted(owned))
+                self.con.execute("INSERT OR REPLACE INTO item_syncs VALUES (?, 'shared', ?)", (steamid, now))
             self.con.execute("INSERT OR IGNORE INTO library_checks VALUES (?, ?)", (steamid, now))
             if grew:
                 self.con.execute("UPDATE profiles SET last_seen_active = ? WHERE steamid = ?", (now, steamid))
