@@ -164,6 +164,10 @@ MIGRATIONS = [
     CREATE TABLE library_calls (at REAL NOT NULL);
     INSERT INTO library_calls SELECT at FROM library_checks WHERE at > unixepoch() - 14400;
     """,
+    """
+    -- 学到的读取上限：被 Steam 拒绝就调低，一直没事再慢慢调回去
+    CREATE TABLE budgets (name TEXT PRIMARY KEY, cap INTEGER NOT NULL, at REAL NOT NULL) WITHOUT ROWID;
+    """,
 ]
 
 

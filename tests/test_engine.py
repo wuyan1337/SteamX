@@ -32,6 +32,7 @@ class World:
         self.files: list[str] = []  # 截图
         self.cs2, self.wish, self.frame = None, {}, None
         self.shared = {}  # 借来的游戏
+        self.owned_fail = self.recent_fail = None  # 只让游戏库或“最近玩过”失败
 
     def player(self, s, **kw):
         self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
@@ -83,7 +84,13 @@ class World:
             return httpx.Response(200, json={"playerstats": {"success": True, "achievements": [
                 {"apiname": "A1", "achieved": int(self.achieved), "unlocktime": int(self.now), "name": "First", "description": ""},
                 {"apiname": "A2", "achieved": 0, "unlocktime": 0, "name": "Second"}]}})
-        games = self.shared.get(q["steamid"], {}) if "RecentlyPlayed" in path else self.games.get(q["steamid"])
+        games = self.games.get(q["steamid"])
+        if "RecentlyPlayed" in path:
+            if self.recent_fail:
+                return self.recent_fail
+            games = {**{a: m for a, m in (games or {}).items() if m}, **self.shared.get(q["steamid"], {})}
+        elif self.owned_fail:
+            return self.owned_fail
         body = {} if games is None else {"game_count": len(games), "games": [
             {"appid": a, "name": f"G{a}", "playtime_forever": m, "rtime_last_played": 0} for a, m in games.items()]}
         return httpx.Response(200, json={"response": body})
@@ -161,7 +168,7 @@ def test_library_additions_and_removals(world):
     go(c, world, 3600)
     assert kinds(c) == ["game_added"]
     world.games[A] = {i: 0 for i in range(1, 41)}
-    go(c, world, 1800)
+    go(c, world, 3600)  # 完整游戏库半小时读一次，连续两次没有才算
     assert kinds(c) == ["game_added", "game_removed"]
 
 
@@ -274,10 +281,10 @@ def test_hidden_playtime_is_not_reset(world):
     world.games[A] = {730: 100}
     go(c, world, 60)
     world.games[A] = {730: 0}
-    go(c, world, 1200)
+    go(c, world, 2400)  # 下一次读完整游戏库时才看得出
     assert log() == [(730, 100)] and kinds(c) == ["privacy"]
     world.games[A] = {730: 110, 440: 9, 570: 5000}
-    go(c, world, 600)
+    go(c, world, 1800)
     # 440 新增且时长合理，从 0 起算；570 只作基线
     assert sorted(log()) == [(440, 0), (440, 9), (570, 5000), (730, 100), (730, 110)]
 
@@ -612,3 +619,81 @@ def test_hidden_session_has_no_end_until_an_exit_is_seen(world, extra):
     go(c, world, 180 if extra else 1800)
     end = event()
     assert not end["open"] and end["end"] - end["start"] == (30 + extra) * 60
+
+
+def owned_reads(c):
+    return c.con.execute("SELECT COALESCE(SUM(calls), 0) FROM api_usage WHERE method = 'GetOwnedGames'").fetchone()[0]
+
+
+def test_target_playtime_comes_from_recently_played(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    go(c, world, 4 * 3600)
+    assert owned_reads(c) == 8 and c.con.execute("SELECT COUNT(*) FROM library_checks").fetchone()[0] == 120  # 完整游戏库半小时一次
+    world.owned_fail = httpx.Response(429)  # 游戏库被限流，时长照样读得到
+    world.games[A] = {730: 130}
+    go(c, world, 1800)
+    assert c._busy("library") and not c._busy("recent")
+    row = json.loads(c.con.execute("SELECT data FROM events WHERE kind = 'hidden'").fetchone()[0])
+    assert row["margin"] is not None and row["margin"] <= 120
+    world.owned_fail, world.recent_fail = None, httpx.Response(429)  # 反过来：改读完整游戏库
+    world.games[A] = {730: 160}
+    go(c, world, 1800)
+    assert c._busy("recent") and not c._busy("library") and c.paused_until == 0
+    assert c.con.execute("SELECT MAX(minutes) FROM playtime_log").fetchone()[0] == 160
+
+
+def test_key_owner_keeps_exact_times(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+
+    async def owned(_steamid):
+        return [{"appid": 730, "name": "G730", "playtime_forever": 100, "rtime_last_played": 5}]
+
+    c.client.owned_games = owned
+    go(c, world, 1800)
+    assert A in c.exact and len(c.library_calls) == 15  # 有启动时间的账号，完整游戏库照常读
+
+
+def test_library_cap_follows_what_steam_allows(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    go(c, world, 60)
+    c.library_calls.extend([world.now] * 700)
+    world.now += 1800
+    world.owned_fail = httpx.Response(429)
+    asyncio.run(c.run_due_jobs())
+    assert c.library_cap == 560 and Collector(c.con, c.client, c.cfg, c.clock).library_cap == 560  # 读了 701 次被拒，留两成余量
+    world.owned_fail = None
+    go(c, world, 4 * 3600 + 900)
+    assert c.library_cap == 588 and c.recovered  # 四小时没再被拒，调回一点
+    c.library_calls.clear()
+    world.now += 1800
+    world.owned_fail = httpx.Response(429)
+    asyncio.run(c.run_due_jobs())
+    assert c.library_cap == 588  # 没读几次就被拒：不是自己用掉的，不当成上限
+
+
+def test_zero_playtime_with_visible_play_is_hidden_playtime(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A, personastate=1, gameid="730", gameextrainfo="CS2")
+    world.games[A], world.cs2, world.achieved = {730: 0, 440: 0}, {"total_kills": 5}, True
+    go(c, world, 2 * 3600)
+    assert c.con.execute("SELECT playtime_public FROM profiles").fetchone()[0] == 1  # 还不能确定
+    go(c, world, 2 * 3600)
+    assert c.con.execute("SELECT playtime_public FROM profiles").fetchone()[0] == 0 and "privacy" not in kinds(c)
+    assert c.con.execute("SELECT COUNT(*) FROM cs2_log").fetchone()[0] == 1  # 战绩和成就不受影响
+    assert c.con.execute("SELECT COUNT(*) FROM achievements WHERE appid = 730").fetchone()[0] == 1
+    before = owned_reads(c)
+    go(c, world, 2 * 3600)
+    assert owned_reads(c) - before == 4  # 半小时看一次对方有没有公开
+    world.games[A] = {730: 500, 440: 0}
+    go(c, world, 1800)
+    assert c.con.execute("SELECT playtime_public FROM profiles").fetchone()[0] == 1 and kinds(c).count("privacy") == 1

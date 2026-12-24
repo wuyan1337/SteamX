@@ -356,6 +356,7 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
             "calls": collector.calls_today(), "soft_limit": collector.cfg.soft_limit, "hard_limit": collector.cfg.hard_limit,
             "paused_until": collector.paused_until if collector.paused_until > now else None,
             "library_limited": collector.limited.get("library", (0, 0))[0] > now,
+            "recent_limited": collector.limited.get("recent", (0, 0))[0] > now,
             "community_paused_until": collector.community_paused_until if collector.community_paused_until > now else None,
             "jobs": [dict(r) for r in con.execute(
                 """SELECT kind, COUNT(*) AS total, SUM(failures > 0) AS failing, MIN(due_at) AS next FROM jobs

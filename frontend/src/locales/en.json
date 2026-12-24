@@ -173,6 +173,7 @@
     "换成你自己的密码": "Choose your own password",
     "排序": "Sort",
     "Steam 限制了游戏时长的读取，隐身判断会晚一些": "Steam is limiting playtime reads; hidden play will show up late",
+    "Steam 限制了游戏库的读取，好友的隐身判断会晚一些": "Steam is limiting library reads; friends' hidden play will show up late",
     "推荐": "Recommended",
     "推荐 {game}": "Recommends {game}",
     "搜索名字、备注、标签或游戏": "Search name, note, tag or game",

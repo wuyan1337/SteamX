@@ -60,6 +60,11 @@ class Collector:
         # 存库：重启后也要接着算次数
         self.library_calls = deque(r[0] for r in con.execute(
             "SELECT at FROM library_calls WHERE at > ? ORDER BY at", (clock() - LIBRARY_WINDOW,)))
+        cap = con.execute("SELECT cap, at FROM budgets WHERE name = 'library'").fetchone()
+        self.library_cap, self.cap_at = (min(cap[0], settings.library_budget), cap[1]) if cap else (settings.library_budget, clock())
+        self.recovered = 0.0  # 游戏库上次解除限流的时间：从这里数到下次被拒，就是 Steam 这一轮给的次数
+        self.full_at: dict[str, float] = {}  # 目标上次读完整游戏库的时间
+        self.exact: set[str] = set()  # Steam 给了启动时间的账号（Key 自己的号）：完整游戏库照常读，不降频
         self.recent: dict[str, list[int]] = {}  # 目标最近玩的几款游戏：显示离线时不等时长上涨就查成就
         self.unpolled: list[str] = []  # 上一轮状态被限流时没读到的人
         self.presence_limited = 0  # 状态连续被限流的次数
@@ -283,6 +288,8 @@ class Collector:
                 """SELECT 1 FROM friend_edges JOIN profiles p USING (steamid)
                    WHERE steamid = ? AND p.friends_public AND misses AND removed_at IS NULL LIMIT 1""", (profile["steamid"],)).fetchone():
                 return 60  # 有人刚从列表里消失，尽快复查确认
+            if kind == "library" and profile["playtime_public"] == 0:
+                return c.target_library_full  # 时长未公开：只等对方公开
             return getattr(c, "target_details" if kind == "group_names" else f"target_{kind}")
         value = {"library": c.friend_library, "friends": c.friend_friends, "bans": c.friend_bans}[kind]
         if kind == "library":
@@ -301,9 +308,36 @@ class Collector:
                  COALESCE(SUM(playtime_public IS NOT 0 AND COALESCE(last_seen_active, added_at) < ?), 0), COUNT(*)
                FROM profiles WHERE active AND role = 'friend'""", (now - c.idle_after,)).fetchone()
         wanted = private / c.private_library + idle / c.idle_library + (total - private - idle) / c.friend_library
-        targets = self.con.execute("SELECT COUNT(*) FROM profiles WHERE role = 'target'").fetchone()[0]
-        room = max(c.library_budget * 0.2, c.library_budget * 0.9 - targets * LIBRARY_WINDOW / c.target_library)
+        targets = sum(LIBRARY_WINDOW / self._full_every(r) for r in self.con.execute(
+            "SELECT steamid, playtime_public FROM profiles WHERE role = 'target'").fetchall())
+        room = max(self.library_cap * 0.2, self.library_cap * 0.9 - targets)
         return max(1.0, wanted * LIBRARY_WINDOW / room)
+
+    def _busy(self, name: str) -> bool:
+        return self.limited.get(name, (0, 0))[0] > self.clock()
+
+    def _full_every(self, profile: sqlite3.Row) -> float:
+        """目标多久读一次完整游戏库；其余时候只读最近玩过的游戏。"""
+        if profile["playtime_public"] != 0 and (profile["steamid"] in self.exact or self._busy("recent")):
+            return self.cfg.target_library
+        return self.cfg.target_library_full
+
+    def _set_cap(self, cap: int) -> None:
+        self.library_cap, self.cap_at = cap, self.clock()
+        self.con.execute("INSERT OR REPLACE INTO budgets VALUES ('library', ?, ?)", (cap, self.cap_at))
+
+    def _limit(self, kind: str, exc: RateLimited) -> None:
+        streak = self.limited.get(kind, (0, 0))[1]
+        wait = max(exc.retry_after, min(900.0, 60.0 * 2**streak))
+        self.limited[kind] = (self.clock() + wait, streak + 1)
+        log.warning("%s，这一项暂停 %.0f 秒", exc, wait)
+        if kind == "library" and not streak:
+            # Steam 给的上限不固定：这一轮读了多少次才被拒，就按它留出余量
+            since = max(self.recovered, self.clock() - LIBRARY_WINDOW)
+            used = sum(at >= since for at in self.library_calls) - 1
+            if used >= self.cfg.library_floor:
+                self._set_cap(max(self.cfg.library_floor, min(self.library_cap, int(used * 0.8))))
+                log.warning("游戏库读了 %d 次后被拒绝，上限调到每 4 小时 %d 次", used, self.library_cap)
 
     async def run_due_jobs(self, limit: int = 50) -> int:
         """跑到期任务，返回处理数量。某一项被限流只停这一项，两项都被限流才整体暂停；单个任务失败则指数退避。"""
@@ -314,20 +348,23 @@ class Collector:
         while self.library_calls and self.library_calls[0] <= now - LIBRARY_WINDOW:
             self.library_calls.popleft()
         self.con.execute("DELETE FROM library_calls WHERE at <= ?", (now - LIBRARY_WINDOW,))
-        kinds = [k for k in API_JOBS if self.limited.get(k, (0, 0))[0] <= now]
+        if self.library_cap < self.cfg.library_budget and now - self.cap_at >= LIBRARY_WINDOW and "library" not in self.limited:
+            self._set_cap(min(self.cfg.library_budget, self.library_cap + max(1, self.library_cap // 20)))  # 一直没被拒，慢慢调回去
+        owned, recent = not self._busy("library"), not self._busy("recent")
+        kinds = [k for k in API_JOBS if k == "library" or not self._busy(k)]
         rows = self.con.execute(
             f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
                WHERE j.due_at <= ? AND p.active AND j.kind IN ({','.join('?' * len(kinds))})
-                 AND (j.kind <> 'library' OR p.role = 'target' OR ?)
+                 AND (j.kind <> 'library' OR CASE WHEN p.role = 'target' THEN ? ELSE ? END)
                ORDER BY p.role = 'target' DESC, j.due_at LIMIT ?""",
-            (now, *kinds, len(self.library_calls) < self.cfg.library_budget, limit),
+            (now, *kinds, owned or recent, owned and len(self.library_calls) < self.library_cap, limit),
         ).fetchall()
         done = 0
         bans = [r for r in rows if r["kind"] == "bans"]
         batches = [("bans", bans)] if bans else []
         batches += [(r["kind"], [r]) for r in rows if r["kind"] != "bans"]
         for kind, group in batches:
-            if self.limited.get(kind, (0, 0))[0] > self.clock():
+            if self._busy(kind) and (kind != "library" or group[0]["role"] != "target" or self._busy("recent")):
                 continue
             quiet = QUIET.set(self._once(group[0]["steamid"], kind))
             try:
@@ -335,12 +372,10 @@ class Collector:
                     await self._bans([r["steamid"] for r in group])
                 else:
                     await getattr(self, f"_{kind}")(group[0])
-                self.limited.pop(kind, None)
+                if kind != "library":  # 游戏库有两个接口，各自记
+                    self.limited.pop(kind, None)
             except RateLimited as exc:
-                streak = self.limited.get(kind, (0, 0))[1]
-                wait = max(exc.retry_after, min(900.0, 60.0 * 2**streak))
-                self.limited[kind] = (self.clock() + wait, streak + 1)
-                log.warning("%s，这一项暂停 %.0f 秒", exc, wait)
+                self._limit(kind, exc)
                 if sum(until > self.clock() for until, _ in self.limited.values()) > 1:
                     self.paused_until = self.clock() + max(60.0, exc.retry_after)
                     break
@@ -368,16 +403,43 @@ class Collector:
     def _exists(self, steamid: str) -> bool:
         return self.con.execute("SELECT 1 FROM profiles WHERE steamid = ?", (steamid,)).fetchone() is not None
 
+    async def _recent(self, steamid: str) -> list[dict[str, Any]] | None:
+        """两周内玩过的游戏；这一项被限流时返回 None，不连累游戏库。"""
+        try:
+            games = await self.client.recent_games(steamid)
+        except RateLimited as exc:
+            self._limit("recent", exc)
+            return None
+        self.limited.pop("recent", None)
+        return games
+
+    def _seen_playing(self, steamid: str, owned: set[int], least: float = 0, before: float | None = None) -> list[int]:
+        """看到对方玩过的、在他库里的游戏，最近玩的在前。"""
+        rows = self.con.execute(
+            """SELECT game_id FROM presence_spans WHERE steamid = ? AND game_id IS NOT NULL AND ended_at - started_at >= ?
+                 AND started_at <= ? GROUP BY game_id ORDER BY MAX(ended_at) DESC""",
+            (steamid, least, self.clock() if before is None else before)).fetchall()
+        return [int(r[0]) for r in rows if str(r[0]).isdigit() and int(r[0]) in owned]
+
     async def _library(self, profile: sqlite3.Row) -> None:
-        steamid = profile["steamid"]
-        self.library_calls.append(self.clock())
-        self.con.execute("INSERT INTO library_calls VALUES (?)", (self.clock(),))
-        games = await self.client.owned_games(steamid)
-        owned = {int(g["appid"]) for g in games or []}
-        recent, shared = [], []  # 家庭共享等不在自己库里的游戏，只给目标多读一次
-        if games and profile["role"] == "target":
-            recent = await self.client.recent_games(steamid)
-            shared = [g for g in recent if int(g["appid"]) not in owned]
+        """时长。目标平时只读“最近玩过”：涨了的游戏一定在里面，也不占游戏库的读取次数；隔一阵再读一次完整游戏库。"""
+        steamid, target = profile["steamid"], profile["role"] == "target"
+        light = target and profile["playtime_public"] != 0 and not self._busy("recent")
+        full = not self._busy("library") and not (light and self.clock() - self.full_at.get(steamid, 0) < self._full_every(profile))
+        games = recent = None
+        if full:
+            self.library_calls.append(self.clock())
+            self.con.execute("INSERT INTO library_calls VALUES (?)", (self.clock(),))
+            games = await self.client.owned_games(steamid)
+            if self.limited.pop("library", None):
+                self.recovered = self.clock()
+            self.full_at[steamid] = self.clock()
+            if games and target and not self._busy("recent"):
+                recent = await self._recent(steamid)
+        elif light:
+            recent = await self._recent(steamid)
+        if not full and recent is None:
+            return
         now = self.clock()
         with transaction(self.con):
             if not self._exists(steamid):
@@ -389,19 +451,33 @@ class Collector:
                     "SELECT appid, minutes, last_played, MAX(at) AS at FROM playtime_log WHERE steamid = ? GROUP BY appid", (steamid,)
                 )
             }
-            hidden_total = bool(games) and not any(g.get("playtime_forever") for g in games) and any(
-                r["minutes"] for r in known.values()
-            )
-            public = games is not None and not hidden_total
-            if profile["playtime_public"] is not None and bool(profile["playtime_public"]) != public:
-                self._event(steamid, "privacy", item="playtime", public=public)
-            self.con.execute("UPDATE profiles SET playtime_public = ? WHERE steamid = ?", (public, steamid))
-            if not public:
-                return  # 不记为有效检查，也不把时长归零
+            if full:
+                owned = {int(g["appid"]) for g in games or []}
+                history = any(r["minutes"] for r in known.values())
+                # 游戏都在、时长全是 0：以前读到过时长，或者明明看到他玩过，就是对方隐藏了时长
+                hidden_total = bool(games) and not any(g.get("playtime_forever") for g in games) and (
+                    history or bool(self._seen_playing(steamid, owned, 2400, now - 2400 - SYNC_LAG)))
+                public = games is not None and not hidden_total
+                changed = profile["playtime_public"] is not None and bool(profile["playtime_public"]) != public
+                if changed and (public or history or games is None):  # 从没读到过时长的只是纠正，不算对方改了设置
+                    self._event(steamid, "privacy", item="playtime", public=public)
+                self.con.execute("UPDATE profiles SET playtime_public = ? WHERE steamid = ?", (public, steamid))
+                if not public:
+                    if games and target:  # 游戏列表还看得到：入库照记，成就照查
+                        self._sync_library(steamid, sorted(owned))
+                        self.recent[steamid] = self._seen_playing(steamid, owned)[:3]
+                    return  # 不记为有效检查，也不把时长归零
+                if any(g.get("rtime_last_played") for g in games):
+                    self.exact.add(steamid)
+                rows = [*games, *(g for g in recent or [] if int(g["appid"]) not in owned)]  # 后面是家庭共享等不在自己库里的
+            else:
+                owned = {int(r[0]) for r in self.con.execute(
+                    "SELECT item_id FROM items WHERE steamid = ? AND kind = 'game' AND removed_at IS NULL", (steamid,))}
+                rows = recent
             last_check = self.con.execute("SELECT MAX(at) FROM library_checks WHERE steamid = ?", (steamid,)).fetchone()[0]
             grew = False
             shared_check = self.con.execute("SELECT at FROM item_syncs WHERE steamid = ? AND kind = 'shared'", (steamid,)).fetchone()
-            for g in [*games, *shared]:
+            for g in rows:
                 appid, minutes = int(g["appid"]), int(g.get("playtime_forever", 0))
                 played = int(g.get("rtime_last_played", 0)) or None
                 if g.get("name"):
@@ -417,12 +493,13 @@ class Collector:
                 if prev is None and seen and minutes * 60 <= now - seen + SYNC_LAG:
                     # 新出现且时长合理：从 0 起算；时长过大的多半是刚取消隐藏，只作基线
                     self._playtime(steamid, appid, seen, 0, None)
-                if prev is None or prev["minutes"] != minutes or prev["last_played"] != played:
+                if prev is None or prev["minutes"] != minutes or (full and prev["last_played"] != played):  # “最近玩过”不带启动时间
                     self._playtime(steamid, appid, now, minutes, played)
                 if prev is not None and minutes > prev["minutes"]:
                     grew = True
-            if profile["role"] == "target" and games:
+            if target and games:
                 self._sync_library(steamid, sorted(owned))
+            if target and recent is not None:
                 played = [int(g["appid"]) for g in sorted(recent, key=lambda g: -g.get("playtime_2weeks", 0))]
                 grown = [r[0] for r in self.con.execute(
                     "SELECT appid FROM playtime_log WHERE steamid = ? GROUP BY appid ORDER BY MAX(at) DESC", (steamid,)) if r[0] in played]
@@ -443,7 +520,11 @@ class Collector:
 
     async def _cs2(self, profile: sqlite3.Row) -> None:
         steamid = profile["steamid"]
-        played = self.con.execute("SELECT 1 FROM playtime_log WHERE steamid = ? AND appid = 730 AND minutes > 0", (steamid,)).fetchone()
+        played = self.con.execute(
+            """SELECT 1 FROM playtime_log WHERE steamid = ?1 AND appid = 730 AND minutes > 0
+               UNION ALL SELECT 1 FROM presence_spans WHERE steamid = ?1 AND game_id = '730'
+               UNION ALL SELECT 1 FROM items WHERE steamid = ?1 AND kind = 'game' AND item_id = '730' AND removed_at IS NULL AND ?2 = 0
+               LIMIT 1""", (steamid, profile["playtime_public"])).fetchone()  # 时长未公开的，库里有或看到玩过就算
         if not played:
             return
         raw = await self.client.cs2_stats(steamid)
@@ -600,11 +681,18 @@ class Collector:
         recent = self.recent.get(steamid, []) if offline else []
         return self.con.execute(
             f"""SELECT p.appid, c.total AS checked FROM (
-                 SELECT appid, MAX(at) AS at, MAX(last_played) AS played FROM playtime_log WHERE steamid = ? AND minutes > 0 GROUP BY appid
-               ) p LEFT JOIN achievement_checks c ON c.steamid = ? AND c.appid = p.appid
-               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?)
-                 OR (c.total > 0 AND c.at < ? AND p.appid IN ({','.join('?' * len(recent))})) ORDER BY p.played DESC LIMIT ?""",
-            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400, self.clock() - 300, *recent, limit),
+                 SELECT appid, MAX(at) AS at, MAX(played) AS played FROM (
+                   SELECT appid, at, last_played AS played FROM playtime_log WHERE steamid = ?1 AND minutes > 0
+                   -- 时长未公开：没有时长可比，库里的游戏都查，看到玩过就再查
+                   UNION ALL SELECT CAST(i.item_id AS INTEGER), COALESCE(
+                       (SELECT MAX(ended_at) FROM presence_spans s WHERE s.steamid = i.steamid AND s.game_id = i.item_id), 0), NULL
+                     FROM items i JOIN profiles f USING (steamid)
+                     WHERE i.steamid = ?1 AND i.kind = 'game' AND i.removed_at IS NULL AND f.playtime_public = 0
+                 ) GROUP BY appid
+               ) p LEFT JOIN achievement_checks c ON c.steamid = ?1 AND c.appid = p.appid
+               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ?2 AND c.at < ?3)
+                 OR (c.total > 0 AND c.at < ?4 AND p.appid IN ({','.join(map(str, recent)) or 'NULL'})) ORDER BY p.played DESC, p.at DESC LIMIT ?5""",
+            (steamid, ACH_PRIVATE, self.clock() - 86400, self.clock() - 300, limit),
         ).fetchall()
 
     async def _achievements(self, profile: sqlite3.Row) -> None:

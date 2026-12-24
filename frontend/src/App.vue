@@ -22,7 +22,7 @@
         if (s.error) return t('采集出错：{e}', { e: s.error });
         if (s.paused_until) return t('Steam 限制了请求，采集暂停中，稍后自动恢复');
         if (s.last_poll && s.now - s.last_poll > 300) return t('采集停了，最后一次是{time}', { time: ago(s.last_poll) });
-        if (s.library_limited) return t('Steam 限制了游戏时长的读取，隐身判断会晚一些');
+        if (s.library_limited) return s.recent_limited ? t('Steam 限制了游戏时长的读取，隐身判断会晚一些') : t('Steam 限制了游戏库的读取，好友的隐身判断会晚一些');
         if (s.calls >= s.soft_limit) return t('今天的 Steam 请求快用完了，好友更新已放慢');
         return '';
     });

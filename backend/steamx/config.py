@@ -17,6 +17,7 @@ class Settings:
     data_dir: Path = Path("data")
     presence_interval: float = 60
     target_library: float = 2 * MIN
+    target_library_full: float = 30 * MIN  # 目标平时只读最近玩过的游戏，隔这么久才读一次完整游戏库
     friend_library: float = 15 * MIN
     idle_library: float = 2 * HOUR
     private_library: float = 6 * HOUR
@@ -38,7 +39,8 @@ class Settings:
     target_cs2: float = 15 * MIN
     target_wishlist: float = HOUR
     target_look: float = 2 * HOUR
-    library_budget: int = 2200  # 每 4 小时最多读多少次时长；实测 Steam 在 2500 到 2850 次之间开始拒绝
+    library_budget: int = 2200  # 每 4 小时最多读多少次游戏库。Steam 给的上限不固定，被拒绝后会自动调低
+    library_floor: int = 300  # 自动调低的下限
     soft_limit: int = 80_000  # 超过后好友降频
     hard_limit: int = 95_000  # 超过后停止深度采集，只保留状态
 
