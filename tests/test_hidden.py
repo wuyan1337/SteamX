@@ -126,32 +126,35 @@ def test_session_running_across_checks_is_one_block():
 
 
 def test_two_sessions_are_told_apart():
-    # 10 minutes between checks, reads missing 1:42-2:57, presence with short gaps.
-    # Real play: 0:20-2:05 and 2:17-3:15. 135+28 minutes would fit the reads too, so the margin covers both.
-    rows = [row(1, 0, 0, 1.67), row(2, 0, 2.02, 2.02), row(3, 0, 2.95, 2.95), row(4, 0, 3.19, 6)]
-    checks = [at(m / 60) for m in (*range(1, 102, 10), 177, 187, 197, 207)]
-    playtime = samples((1 / 60, 1000), (51 / 60, 1030), (81 / 60, 1060), (177 / 60, 1135), (197 / 60, 1163))
+    # Made-up day, minutes after 09:00: played 30-135 and 147-205, reads every 10 minutes with a hole at 112-187.
+    # 135+28 minutes would fit the reads too, so the margin covers both.
+    def m(x):
+        return 9 + x / 60
+
+    rows = [row(1, 0, 0, m(110)), row(2, 0, m(131), m(131)), row(3, 0, m(187), m(187)), row(4, 0, m(201), 16)]
+    checks = [at(m(x)) for x in (*range(11, 112, 10), 187, 197, 207, 217)]
+    playtime = samples((m(11), 1000), (m(61), 1030), (m(91), 1060), (m(187), 1135), (m(207), 1163))
     found = detect_hidden_play(rows, playtime, checks)
     assert [h.seconds / 60 for h in found] == [105, 58]
-    for h, start, end in zip(found, (20, 137), (125, 195), strict=True):
-        assert abs(h.start - at(start / 60)) <= 5 * 60 and abs(h.end - at(end / 60)) <= 5 * 60
+    for h, start, end in zip(found, (30, 147), (135, 205), strict=True):
+        assert abs(h.start - at(m(start))) <= 5 * 60 and abs(h.end - at(m(end))) <= 5 * 60
         assert 30 * 60 <= h.margin <= 36 * 60
 
 
 def test_launch_and_exit_times_place_play_while_online():
-    # Real case: offline until 14:40, then online with no game shown; 29 minutes played 15:07-15:36.
-    m = 1 / 60
-    rows = [row(1, 0, 0, 14 + 40 * m), row(2, 1, 14 + 40 * m, 16)]
-    checks = [at(x) for x in (10, 13.85, *(15 + (11 + 5 * i) * m for i in range(6)))]
-    points = [(10, 1000, 2), (15 + 11 * m, 1000, 15 + 7 * m), (15 + 36 * m, 1029, 15 + 36 * m)]
-    playtime = [{"appid": CS2, "at": at(h), "minutes": n, "last_played": at(p)} for h, n, p in points]
+    # Made up: offline until 08:00, then online with no game shown; 25 minutes played 08:30-08:55.
+    rows = [row(1, 0, 0, 8), row(2, 1, 8, 10)]
+    checks = [at(x) for x in (4, 7.5, 8.55, 8.65, 8.75, 8.85, 8.95)]
+    start, end = 8.5, 8.5 + 25 / 60
+    playtime = [{"appid": CS2, "at": at(h), "minutes": n, "last_played": at(p)}
+                for h, n, p in ((4, 1000, 2), (8.55, 1000, start), (8.95, 1025, end))]
     found = detect_hidden_play(rows, playtime, checks)
-    assert [(h.start, h.end, h.online) for h in found] == [(at(15 + 7 * m), at(15 + 36 * m), True)]
+    assert [(h.start, h.end, h.online) for h in found] == [(at(start), at(end), True)]
     # other accounts have no "last played": nothing is made up in the offline time before
     assert detect_hidden_play(rows, [{**p, "last_played": None} for p in playtime], checks) == []
     # the same session shown as playing is not hidden
-    shown = [*rows[:1], row(2, 1, 14 + 40 * m, 15 + 7 * m), row(3, 1, 15 + 7 * m, 15 + 36 * m, CS2), row(4, 1, 15 + 36 * m, 16)]
+    shown = [rows[0], row(2, 1, 8, start), row(3, 1, start, end, CS2), row(4, 1, end, 10)]
     assert detect_hidden_play(shown, playtime, checks) == []
     # offline all along: hidden, with exact times
-    found = detect_hidden_play([row(1, 0, 0, 16)], playtime, checks)
-    assert [(h.start, h.online) for h in found] == [(at(15 + 7 * m), False)]
+    found = detect_hidden_play([row(1, 0, 0, 10)], playtime, checks)
+    assert [(h.start, h.online) for h in found] == [(at(start), False)]

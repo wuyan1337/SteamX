@@ -60,6 +60,7 @@ class Collector:
         # 存库：重启后也要接着算次数
         self.library_calls = deque(r[0] for r in con.execute(
             "SELECT at FROM library_calls WHERE at > ? ORDER BY at", (clock() - LIBRARY_WINDOW,)))
+        self.recent: dict[str, list[int]] = {}  # 目标最近玩的几款游戏：显示离线时不等时长上涨就查成就
         self.unpolled: list[str] = []  # 上一轮状态被限流时没读到的人
         self.presence_limited = 0  # 状态连续被限流的次数
         # 存库：重启后也要等满，不能马上再去碰限制
@@ -300,7 +301,9 @@ class Collector:
                  COALESCE(SUM(playtime_public IS NOT 0 AND COALESCE(last_seen_active, added_at) < ?), 0), COUNT(*)
                FROM profiles WHERE active AND role = 'friend'""", (now - c.idle_after,)).fetchone()
         wanted = private / c.private_library + idle / c.idle_library + (total - private - idle) / c.friend_library
-        return max(1.0, wanted * LIBRARY_WINDOW / (c.library_budget * 0.9))
+        targets = self.con.execute("SELECT COUNT(*) FROM profiles WHERE role = 'target'").fetchone()[0]
+        room = max(c.library_budget * 0.2, c.library_budget * 0.9 - targets * LIBRARY_WINDOW / c.target_library)
+        return max(1.0, wanted * LIBRARY_WINDOW / room)
 
     async def run_due_jobs(self, limit: int = 50) -> int:
         """跑到期任务，返回处理数量。某一项被限流只停这一项，两项都被限流才整体暂停；单个任务失败则指数退避。"""
@@ -371,9 +374,10 @@ class Collector:
         self.con.execute("INSERT INTO library_calls VALUES (?)", (self.clock(),))
         games = await self.client.owned_games(steamid)
         owned = {int(g["appid"]) for g in games or []}
-        shared = []  # 家庭共享等不在自己库里的游戏，只给目标多读一次
+        recent, shared = [], []  # 家庭共享等不在自己库里的游戏，只给目标多读一次
         if games and profile["role"] == "target":
-            shared = [g for g in await self.client.recent_games(steamid) if int(g["appid"]) not in owned]
+            recent = await self.client.recent_games(steamid)
+            shared = [g for g in recent if int(g["appid"]) not in owned]
         now = self.clock()
         with transaction(self.con):
             if not self._exists(steamid):
@@ -419,6 +423,10 @@ class Collector:
                     grew = True
             if profile["role"] == "target" and games:
                 self._sync_library(steamid, sorted(owned))
+                played = [int(g["appid"]) for g in sorted(recent, key=lambda g: -g.get("playtime_2weeks", 0))]
+                grown = [r[0] for r in self.con.execute(
+                    "SELECT appid FROM playtime_log WHERE steamid = ? GROUP BY appid ORDER BY MAX(at) DESC", (steamid,)) if r[0] in played]
+                self.recent[steamid] = list(dict.fromkeys([*grown[:2], *played]))[:5]
                 self.con.execute("INSERT OR REPLACE INTO item_syncs VALUES (?, 'shared', ?)", (steamid, now))
             self.con.execute("INSERT OR IGNORE INTO library_checks VALUES (?, ?)", (steamid, now))
             if grew:
@@ -499,7 +507,8 @@ class Collector:
         """时长在显示离线时增长：写入动态；同一段有了新依据就更新原来那条。"""
         now, used = self.clock(), set()
         for h in hidden_play(self.con, steamid, now - 2 * 86400, now):
-            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin, "online": h.online}
+            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin, "online": h.online,
+                    "unlock": h.end if h.evidence == {"achievement"} else None}
             for row in self.con.execute(
                 "SELECT id, data FROM events WHERE steamid = ? AND kind = 'hidden' ORDER BY id DESC LIMIT 20", (steamid,)
             ).fetchall():
@@ -578,17 +587,21 @@ class Collector:
                         self._event(steamid, "bans", old=old, new=new)
 
     def _achievements_due(self, steamid: str, limit: int) -> list[sqlite3.Row]:
+        offline = self.con.execute("SELECT 1 FROM presence_spans WHERE steamid = ? AND is_open AND state = 0", (steamid,)).fetchone()
+        recent = self.recent.get(steamid, []) if offline else []
         return self.con.execute(
-            """SELECT p.appid, c.total AS checked FROM (
+            f"""SELECT p.appid, c.total AS checked FROM (
                  SELECT appid, MAX(at) AS at, MAX(last_played) AS played FROM playtime_log WHERE steamid = ? AND minutes > 0 GROUP BY appid
                ) p LEFT JOIN achievement_checks c ON c.steamid = ? AND c.appid = p.appid
-               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?) ORDER BY p.played DESC LIMIT ?""",
-            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400, limit),
+               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?)
+                 OR (c.total > 0 AND c.at < ? AND p.appid IN ({','.join('?' * len(recent))})) ORDER BY p.played DESC LIMIT ?""",
+            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400, self.clock() - 300, *recent, limit),
         ).fetchall()
 
     async def _achievements(self, profile: sqlite3.Row) -> None:
         """只查上次检查后时长有变化的游戏；首次逐步补齐全部历史。"""
         steamid = profile["steamid"]
+        fresh = False
         for row in self._achievements_due(steamid, 40):
             appid = row["appid"]
             result = await self.client.achievements(steamid, appid)
@@ -608,8 +621,12 @@ class Collector:
                     if new and (at or not past):
                         self._event(steamid, "achievement", when=at, appid=appid, name=a.get("name") or a["apiname"],
                                     description=a.get("description") or None, unlocked_at=at, **past)
+                        fresh = fresh or not past
                 self.con.execute("INSERT OR REPLACE INTO achievement_checks VALUES (?, ?, ?, ?)",
                                  (steamid, appid, self.clock(), total))
+        if fresh:
+            with transaction(self.con):
+                self._record_hidden(steamid)
 
     async def _badges(self, profile: sqlite3.Row) -> None:
         steamid = profile["steamid"]

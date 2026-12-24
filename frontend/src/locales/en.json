@@ -13,6 +13,7 @@
     "VAC 封禁 {a} → {b} 次，游戏封禁 {c} → {d} 次": "VAC bans {a} → {b}, game bans {c} → {d}",
     "{game} 的评测消失了": "Review of {game} disappeared",
     "{game}（没显示游戏，推断）": "{game} (game not shown, estimated)",
+    "{time} 解锁了成就，当时在玩；时长等 Steam 更新": "Unlocked an achievement at {time}, so they were playing; waiting for Steam to update playtime",
     "没显示游戏，推断": "game not shown, estimated",
     "在线但没显示游戏时玩了 {game}": "Played {game} while online with no game shown",
     "{game}（隐身，推断）": "{game} (while hidden, estimated)",

@@ -16,8 +16,8 @@ class Settings:
     leetify_key_from_env: bool = False
     data_dir: Path = Path("data")
     presence_interval: float = 60
-    target_library: float = 5 * MIN
-    friend_library: float = 30 * MIN
+    target_library: float = 2 * MIN
+    friend_library: float = 15 * MIN
     idle_library: float = 2 * HOUR
     private_library: float = 6 * HOUR
     idle_after: float = 7 * DAY
@@ -25,7 +25,7 @@ class Settings:
     friend_friends: float = DAY
     target_bans: float = 6 * HOUR
     friend_bans: float = DAY
-    target_achievements: float = 15 * MIN
+    target_achievements: float = 10 * MIN
     target_badges: float = 6 * HOUR
     target_groups: float = DAY
     target_comments: float = 2 * HOUR

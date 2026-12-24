@@ -61,7 +61,7 @@ export function describe(e) {
             return item(Gamepad2, d.old ? t('从 {a} 换到 {b}', { a: d.old, b: d.new }) : t('开始玩 {game}', { game: d.new }));
         case 'hidden':
             return item(EyeOff, d.online ? t('在线但没显示游戏时玩了 {game}', { game }) : t('显示离线时玩了 {game}', { game }),
-                d.margin == null
+                d.unlock ? t('{time} 解锁了成就，当时在玩；时长等 Steam 更新', { time: clock(d.unlock) }) : d.margin == null
                     ? t('推断约 {d}，大概在 {a}–{b}', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end) })
                     : t('推断 {d}，{a}–{b}（前后 {n} 分钟）', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end), n: Math.max(1, Math.ceil(d.margin / 60)) }));
         case 'cs2':

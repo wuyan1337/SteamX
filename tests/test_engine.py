@@ -293,14 +293,14 @@ def test_ban_change(world):
 
 def test_restart_resumes(world, tmp_path):
     path = tmp_path / "d" / "x.db"
-    c = make(world, path)
+    c = make(world, path, target_library=600)
     c.add_target(A)
     world.player(A, personastate=1)
     go(c, world, 120)
     c.con.close()
     assert path.stat().st_mode & 0o777 == 0o600
     before = world.requests
-    c = make(world, path)
+    c = make(world, path, target_library=600)
     go(c, world, 60)
     assert world.requests == before + 1  # 只有状态请求，深度任务未到期
     assert spans(c) == [(1, None, 60, 180)]
@@ -556,3 +556,21 @@ def test_borrowed_games_count_but_are_not_in_the_library(world):
     world.shared[A] = {}  # 两周没玩就不再返回，不影响已有记录
     go(c, world, 600)
     assert "game_removed" not in kinds(c)
+
+
+def test_unlock_while_offline_shows_before_playtime_grows(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A], world.shared[A] = {730: 100}, {730: 100}
+    go(c, world, 4 * 3600)
+    assert kinds(c) == []
+    world.achieved = True  # 时长还没涨，成就先解锁
+    go(c, world, 900)
+    row = "SELECT data FROM events WHERE kind = 'hidden'"
+    first = [json.loads(r[0]) for r in c.con.execute(row)]
+    assert len(first) == 1 and first[0]["unlock"] and "achievement" in kinds(c)
+    world.games[A] = world.shared[A] = {730: 130}
+    go(c, world, 300)
+    after = [json.loads(r[0]) for r in c.con.execute(row)]
+    assert len(after) == 1 and after[0]["unlock"] is None and after[0]["strong"]  # 时长到了，更新同一条
