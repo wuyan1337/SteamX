@@ -7,6 +7,7 @@ Records what a Steam user and their friends play, when, for how long, and who th
 ![Stats](docs/images/stats-en.png)
 
 - **Activity and timeline**: online status, games, CS2 stats, library and wishlist changes, profile look, achievements, badges, friends, groups, comments, screenshots, artwork, guides, reviews, profile and ban changes.
+- **CS2 matches and teammates (optional)**: with your own Leetify key, shows score, rank, K/D/A and ADR for about the last 100 matches, and who was often on the same team. Data comes from Leetify and is only cached briefly, never stored.
 - **Hidden play**: when someone appears offline but their playtime grows, SteamX estimates when and how long they played, and marks it as an estimate.
 - **Played with**: based on shared lobby, server, and start/stop times, rated “Very likely”, “Likely” or “Weak”.
 - **Friend graph**: see which friends know each other, and add notes and tags to people.

@@ -4,6 +4,7 @@
     import { toast } from 'vue-sonner';
     import AddTarget from '@/components/AddTarget.vue';
     import ChangePassword from '@/components/ChangePassword.vue';
+    import LeetifyKey from '@/components/LeetifyKey.vue';
     import SteamKey from '@/components/SteamKey.vue';
     import DataSettings from '@/components/DataSettings.vue';
     import Person from '@/components/Person.vue';
@@ -18,6 +19,7 @@
     const router = useRouter();
     const adding = useRoute().query.add === '1';
     const editingKey = ref(false);
+    const editingLeetify = ref(false);
     const removing = ref('');
     const JOBS = { cs2: 'CS2 战绩', wishlist: '愿望单', look: '主页装扮',
         library: '游戏时长', friends: '好友列表', bans: '封禁', achievements: '成就', badges: '等级徽章', groups: '群组',
@@ -78,6 +80,12 @@
             <p v-if="store.status.key_from_env">{{ t('已设置，写在服务器的 .env 里，要更换请到那里修改后重启。') }}</p>
             <SteamKey v-else-if="editingKey || !store.status.key" @saved="editingKey = false; toast.success(t('Key 已保存'))" />
             <p v-else class="flex items-center gap-3">{{ t('已设置') }}<Button variant="outline" size="sm" @click="editingKey = true">{{ t('更换') }}</Button></p>
+        </section>
+        <section v-if="store.status">
+            <h2 class="mb-3 text-base font-semibold">Leetify API Key</h2>
+            <p v-if="store.status.leetify_key_from_env">{{ t('已设置，写在服务器的 .env 里，要更换请到那里修改后重启。') }}</p>
+            <LeetifyKey v-else-if="editingLeetify || !store.status.leetify_key" @saved="editingLeetify = false; toast.success(t('Key 已保存'))" />
+            <p v-else class="flex items-center gap-3">{{ t('已设置') }}<Button variant="outline" size="sm" @click="editingLeetify = true">{{ t('更换') }}</Button></p>
         </section>
         <section v-if="store.status">
             <h2 class="mb-3 text-base font-semibold">{{ t('采集情况') }}</h2>

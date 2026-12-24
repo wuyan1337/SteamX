@@ -12,6 +12,8 @@ MIN, HOUR, DAY = 60, 3600, 86400
 class Settings:
     api_key: str = ""
     key_from_env: bool = False
+    leetify_key: str = ""
+    leetify_key_from_env: bool = False
     data_dir: Path = Path("data")
     presence_interval: float = 60
     target_library: float = 5 * MIN
@@ -48,6 +50,10 @@ class Settings:
     def key_path(self) -> Path:
         return self.data_dir / "steam_api_key"
 
+    @property
+    def leetify_key_path(self) -> Path:
+        return self.data_dir / "leetify_api_key"
+
 
 def write_secret(path: Path, text: str) -> None:
     """先写临时文件再替换，权限始终是 600。"""
@@ -75,6 +81,10 @@ def _dotenv(path: Path) -> dict[str, str]:
 def load() -> Settings:
     env = {**_dotenv(Path(".env")), **os.environ}
     cfg = Settings(api_key=env.get("STEAM_API_KEY", ""), data_dir=Path(env.get("STEAMX_DATA_DIR") or "data"))
+    if key := env.get("LEETIFY_API_KEY", "").strip():
+        cfg = replace(cfg, leetify_key=key, leetify_key_from_env=True)
+    elif cfg.leetify_key_path.is_file():
+        cfg = replace(cfg, leetify_key=cfg.leetify_key_path.read_text().strip())
     if cfg.api_key:
         return replace(cfg, key_from_env=True)
     return replace(cfg, api_key=cfg.key_path.read_text().strip()) if cfg.key_path.is_file() else cfg

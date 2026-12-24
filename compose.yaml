@@ -1,7 +1,10 @@
 name: steamx
 services:
   steamx:
-    build: .
+    build:
+      context: .
+      args:
+        VITE_BASE: ${VITE_BASE:-/}
     image: steamx
     restart: unless-stopped
     ports:
@@ -9,6 +12,7 @@ services:
       - "127.0.0.1:${STEAMX_PORT:-8890}:8890"
     environment:
       STEAM_API_KEY: ${STEAM_API_KEY:-}
+      LEETIFY_API_KEY: ${LEETIFY_API_KEY:-}
     volumes:
       - data:/data
     read_only: true

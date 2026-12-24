@@ -1,4 +1,5 @@
 """用虚构数据启动网页，不访问 Steam。用法：uv run python scripts/demo.py [端口]，密码 demo-password"""
+import asyncio
 import json
 import random
 import sys
@@ -13,6 +14,7 @@ from steamx.collector.engine import Collector
 from steamx.config import Settings
 from steamx.steam.api import SteamClient
 from steamx.steam.community import Item, Page
+from steamx.steam.leetify import LeetifyClient
 from steamx.web.app import create_app
 from steamx.web.auth import Auth
 
@@ -134,7 +136,24 @@ for i in range(1, len(NAMES)):
 con.execute("UPDATE profiles SET tags = ?, note = ? WHERE steamid = ?", (json.dumps(["同学"], ensure_ascii=False), "周末常一起玩", sid(1)))
 for n in range(6):
     event(A, "badge_added", NOW - 6 * H - n, item=str(n), appid=list(GAMES)[n], level=1, past=True)
+leetify = LeetifyClient("demo-key-0000")
+matches, ranks = [], []
+for n in range(46):
+    source, rank = [("perfect_world_arena", 2062), ("matchmaking", 14500 - n * 40), ("matchmaking_competitive", 14), ("faceit", 6), ("matchmaking_wingman", 12)][n % 5]
+    own, other = [(13, 8), (13, 9), (8, 13), (12, 12)][n % 4]
+    mates = [(0, 2), *((i, 2) for i in rnd.sample(range(1, 8), 4)), *((900 + n * 5 + i, 3) for i in range(5))]
+    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(NOW - n * 9 * H))
+    matches.append({"id": f"demo-{n}", "finished_at": when, "data_source": source, "map_name": ["de_mirage", "de_dust2", "de_inferno", "de_nuke"][n % 4],
+                    "team_scores": [{"team_number": 2, "score": own}, {"team_number": 3, "score": other}],
+                    "stats": [{"steam64_id": sid(i), "name": NAMES[i] if i < 9 else f"路人{i}", "initial_team_number": team, "total_kills": 22 - n % 9, "total_deaths": 14 + n % 5,
+                               "total_assists": 5, "total_hs_kills": 10, "dpr": 91.4 - n, "leetify_rating": 0.0418 - n * 0.003} for i, team in mates]})
+    ranks.append({"id": f"demo-{n}", "rank": rank})
+leetify.store(f"/v3/profile/matches?steam64_id={A}", matches)
+leetify.store(f"/v3/profile?steam64_id={A}", {
+    "winrate": 0.56, "total_matches": 312, "recent_matches": ranks, "rating": {"aim": 63.2, "utility": 44.1}, "stats": {"accuracy_head": 18.02, "reaction_time_ms": 612, "preaim": 8.41},
+    "ranks": {"premier": 14500, "faceit": 6, "faceit_elo": 1180, "wingman": 12}})
+c.client.summaries = lambda ids: asyncio.sleep(0, {})
 auth = Auth(con, tmp)
 con.execute("UPDATE auth SET password = ?", (PasswordHasher().hash("demo-password"),))
 c.last_poll = NOW
-uvicorn.run(create_app(c, auth, collect=False), host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8891, log_level="warning")
+uvicorn.run(create_app(c, auth, collect=False, leetify=leetify), host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8891, log_level="warning")

@@ -15,8 +15,8 @@ for path in (ROOT / "frontend/src").rglob("*"):
     used |= {s for s in re.findall(r"'((?:[^'\\\n]|\\.)*)'", text) if CJK.search(s)}
     left = re.sub(r"'(?:[^'\\\n]|\\.)*'", "", text)
     bare += [f"{path.relative_to(ROOT)}: {line.strip()[:100]}" for line in left.splitlines() if CJK.search(line)]
-for path in (ROOT / "backend/steamx/web").glob("*.py"):  # 接口直接返回给用户的固定提示
-    used |= {s for s in re.findall(r'(?:HTTPException\(\d+, |"detail": )"([^"]+)"', path.read_text()) if CJK.search(s)}
+for path in [*(ROOT / "backend/steamx/web").glob("*.py"), ROOT / "backend/steamx/steam/leetify.py"]:  # 接口直接返回给用户的固定提示
+    used |= {s for s in re.findall(r'(?:HTTPException\(\d+, |Leetify\w+\(|"detail": )"([^"]+)"', path.read_text()) if CJK.search(s)}
 missing = sorted(used - en.keys())
 if "--list" in sys.argv:
     print("\n".join(missing))

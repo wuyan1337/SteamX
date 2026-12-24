@@ -6,6 +6,7 @@
     import Feed from '@/components/Feed.vue';
     import Achievements from '@/components/Achievements.vue';
     import Cs2 from '@/components/Cs2.vue';
+    import Cs2Teammates from '@/components/Cs2Teammates.vue';
     import ExternalInfo from '@/components/ExternalInfo.vue';
     import GameIcon from '@/components/GameIcon.vue';
     import LoadState from '@/components/LoadState.vue';
@@ -39,7 +40,7 @@
     const tabs = computed(() => [
         { value: 'events', label: t('动态') }, { value: 'timeline', label: t('时间线') }, { value: 'games', label: t('游戏') },
         { value: 'partners', label: t('和谁玩') }, ...(isTarget.value ? [] : [{ value: 'friends', label: t('好友') }]),
-        ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }] : []), { value: 'items', label: t('社区') }] : []),
+        ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }, ...(store.status?.leetify_key ? [{ value: 'teammates', label: t('CS 队友') }] : [])] : []), { value: 'items', label: t('社区') }] : []),
         { value: 'external', label: t('其他网站') }
     ].map((x) => ({ ...x, label: t(x.label) })));
 
@@ -172,7 +173,7 @@
                         <details class="group py-2.5">
                             <summary class="flex cursor-pointer items-center gap-3">
                                 <Person :person="p" /><span class="min-w-0 flex-1 truncate font-medium">{{ p.name }}</span>
-                                <Badge :variant="p.tier === 'clue' ? 'outline' : 'secondary'">{{ t(TIERS[p.tier]) }}</Badge><span class="whitespace-nowrap">{{ duration(p.seconds) }}</span>
+                                <Badge :variant="p.tier === 'clue' ? 'outline' : 'secondary'">{{ t(TIERS[p.tier]) }}</Badge><span v-if="p.tier !== 'clue'" class="whitespace-nowrap">{{ duration(p.seconds) }}</span>
                             </summary>
                             <ul class="text-muted-foreground mt-2 space-y-1 pl-12">
                                 <li v-for="s in p.spans" :key="s.start">{{ dayLabel(s.start) }} {{ clock(s.start) }}–{{ clock(s.end) }} · {{ s.game }} · {{ t(TIERS[s.tier]) }}</li>
@@ -199,6 +200,7 @@
             </template>
             <template #achievements><Achievements :steamid="id" /></template>
             <template #cs2><Cs2 :steamid="id" /></template>
+            <template #teammates><Cs2Teammates :steamid="id" /></template>
             <template #items>
                 <LoadState v-if="!lists.items" :error="failed.items" @retry="loadList('items')" />
                 <div v-else class="mt-3 space-y-8">

@@ -36,7 +36,7 @@ def test_same_game_counts_only_between_friends():
 
 
 def test_short_overlap_and_other_games_are_ignored():
-    assert same_game_spans([game_row(A, 20, 21)], [game_row(B, 20.75, 22)]) == []  # 15 minutes
+    assert same_game_spans([game_row(A, 20, 21)], [game_row(B, 20.85, 22)]) == []  # 9 minutes
     assert same_game_spans([game_row(A, 20, 22)], [game_row(B, 20, 22, game="570")]) == []
 
 

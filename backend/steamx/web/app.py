@@ -22,12 +22,14 @@ from ..analysis.store import hidden_play, partners, presence
 from ..collector.engine import Collector
 from ..steam.api import InvalidKey, SteamClient, SteamError, TargetNotFound
 from ..steam.community import CommunityClient
+from ..steam.leetify import LeetifyClient
 from . import extras
+from . import leetify as leetify_routes
 from .auth import COOKIE, TTL, Auth
 
 PROBE_ID = "76561197960287930"  # Steam 文档里的示例账号，只用来验证 Key
 log = logging.getLogger(__name__)
-CSP = ("default-src 'self'; img-src 'self' data: https://*.steamstatic.com https://images.steamusercontent.com; "
+CSP = ("default-src 'self'; img-src 'self' data: https://*.steamstatic.com https://images.steamusercontent.com https://leetify.com; "
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
@@ -44,8 +46,10 @@ async def supervise(collector: Collector) -> None:
         await collector.idle(60)
 
 
-def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST) -> FastAPI:
+def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: Path = DIST,
+               leetify: LeetifyClient | None = None) -> FastAPI:
     con = collector.con
+    leetify = leetify or LeetifyClient(collector.cfg.leetify_key)
     recent: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     def together(steamid: str) -> list[dict[str, Any]]:
@@ -342,6 +346,7 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         return {
             "now": now, "last_poll": collector.last_poll, "error": collector.error if collector.client.has_key else None,
             "key": collector.client.has_key, "key_from_env": collector.cfg.key_from_env,
+            "leetify_key": leetify.has_key, "leetify_key_from_env": collector.cfg.leetify_key_from_env,
             "calls": collector.calls_today(), "soft_limit": collector.cfg.soft_limit, "hard_limit": collector.cfg.hard_limit,
             "paused_until": collector.paused_until if collector.paused_until > now else None,
             "library_limited": collector.limited.get("library", (0, 0))[0] > now,
@@ -352,17 +357,18 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         }
 
     extras.register(app, collector, profile_or_404, together)
+    leetify_routes.register(app, collector, leetify, profile_or_404)
 
     # ---- 前端 ----
     if dist.is_dir():
         app.mount("/assets", StaticFiles(directory=dist / "assets"))
+        files = {f.name for f in dist.iterdir() if f.is_file()}
 
         @app.get("/{path:path}")
         async def spa(path: str) -> Response:
             if path.startswith("api/"):
                 raise HTTPException(404)
-            icon = dist / "favicon.svg"
-            return FileResponse(icon if path == "favicon.svg" else dist / "index.html")
+            return FileResponse(dist / path if path in files else dist / "index.html")
 
     return app
 
@@ -370,10 +376,12 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
 def serve(host: str, port: int) -> None:
     import uvicorn
 
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     cfg = config.load()
     con = db.connect(cfg.db_path)
     with db.exclusive(cfg.data_dir):
         collector = Collector(con, SteamClient(cfg.api_key), cfg, community=CommunityClient())
         app = create_app(collector, Auth(con, cfg.data_dir))
+        log.info("SteamX 已启动，监听 %s:%s", host, port)
         uvicorn.run(app, host=host, port=port, log_level="warning", access_log=False, server_header=False)

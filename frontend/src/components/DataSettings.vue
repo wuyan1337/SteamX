@@ -20,6 +20,7 @@
         }
     }
     onMounted(async () => (info.value = await api('/data').catch(() => null)));
+    const base = import.meta.env.BASE_URL;
 </script>
 
 <template>
@@ -32,7 +33,7 @@
             <dt class="text-muted-foreground">{{ t('自动备份') }}</dt>
             <dd :class="info.backup_failed ? 'text-warn' : ''">{{ info.backup_failed ? t('上次备份失败，请看服务器日志') : info.last_backup ? t('每天一次，留 7 份。上次：{time}', { time: ago(info.last_backup) }) : t('每天一次，留 7 份') }}</dd>
         </dl>
-        <Button as="a" variant="outline" size="sm" class="mt-4" href="/api/export" download>{{ t('导出全部数据') }}</Button>
+        <Button as="a" variant="outline" size="sm" class="mt-4" :href="`${base}api/export`" download>{{ t('导出全部数据') }}</Button>
         <p class="text-muted-foreground mt-2">{{ t('导出的是 SQLite 文件，不含密码和 Key。') }}</p>
     </section>
 </template>

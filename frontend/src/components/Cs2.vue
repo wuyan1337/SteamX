@@ -4,9 +4,13 @@
     import { cs2Text } from '@/lib/events';
     import { t } from '@/lib/i18n';
     import { dateTime } from '@/lib/format';
+    import { mapName } from '@/lib/cs2';
+    import { useStore } from '@/store';
+    import Cs2Matches from './Cs2Matches.vue';
     import LoadState from './LoadState.vue';
 
     const props = defineProps({ steamid: { type: String, required: true } });
+    const store = useStore();
     const data = ref(null);
     const error = ref('');
     const WEAPONS = {
@@ -15,8 +19,6 @@
         mac10: 'MAC-10', mp7: 'MP7', mp9: 'MP9', ump45: 'UMP-45', p90: 'P90', bizon: 'PP-Bizon', nova: 'Nova', xm1014: 'XM1014', mag7: 'MAG-7', sawedoff: 'Sawed-Off',
         m249: 'M249', negev: 'Negev', taser: 'Zeus x27'
     };
-    const MAPS = { de_dust2: 'Dust II', de_cbble: 'Cobblestone', de_stmarc: 'St. Marc', de_dust: 'Dust' };
-    const mapName = (id) => MAPS[id] ?? id.replace(/^[a-z]+_/, '').replace(/^./, (c) => c.toUpperCase());
     const last = computed(() => {
         const m = data.value.last;
         return [t('{k} 杀 {d} 死', { k: m.kills, d: m.deaths }), t('{n} 回合赢 {w} 回合', { n: m.rounds, w: m.wins }), `MVP ${m.mvps}`, t('伤害 {n}', { n: m.damage.toLocaleString() })].join(' · ');
@@ -43,9 +45,12 @@
 </script>
 
 <template>
+    <Cs2Matches v-if="store.status?.leetify_key" :steamid="steamid" />
+    <p v-else-if="store.status" class="mt-4"><RouterLink to="/settings" class="underline underline-offset-2">{{ t('填 Leetify Key 可以看每场比赛和队友') }}</RouterLink></p>
     <LoadState v-if="!data" :error="error" @retry="load" />
     <p v-else-if="!data.total" class="text-muted-foreground py-6">{{ t('没有读到 CS2 战绩。') }}</p>
     <template v-else>
+        <h2 v-if="store.status?.leetify_key" class="mt-10 font-semibold">{{ t('Steam 累计战绩') }}</h2>
         <dl class="my-4 grid grid-cols-3 gap-x-4 gap-y-3 border-b pb-4 sm:grid-cols-6">
             <div v-for="[label, value] in totals" :key="label"><dt class="text-muted-foreground">{{ label }}</dt><dd class="text-xl font-semibold tabular-nums">{{ value }}</dd></div>
         </dl>

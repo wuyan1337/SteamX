@@ -1,4 +1,5 @@
 <script setup>
+    import icon from '@/assets/icon.png';
     import { t } from '@/lib/i18n';
     import { Check } from '@lucide/vue';
     import { computed, ref } from 'vue';
@@ -20,7 +21,7 @@
 
 <template>
     <main class="mx-auto min-h-dvh max-w-lg px-5 py-12">
-        <img src="/favicon.svg" alt="" class="mb-4 size-10" />
+        <img :src="icon" alt="" class="mb-4 size-10" />
         <h1 class="mb-8 text-xl font-semibold">{{ t('开始使用 SteamX') }}</h1>
         <ol v-if="store.loaded" class="space-y-8">
             <li v-for="(s, i) in steps" :key="s.title" class="flex gap-4" :aria-current="i === current ? 'step' : undefined">

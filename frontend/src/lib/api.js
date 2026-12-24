@@ -1,5 +1,6 @@
 import { t } from './i18n';
 
+const BASE = import.meta.env.BASE_URL; // 部署在子路径时不是 /
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) {
     onUnauthorized = fn;
@@ -8,7 +9,7 @@ export function setUnauthorizedHandler(fn) {
 export async function api(path, { method = 'GET', body } = {}) {
     let resp;
     try {
-        resp = await fetch(`/api${path}`, {
+        resp = await fetch(`${BASE}api${path}`, {
             method,
             headers: { 'x-steamx': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
             body: body ? JSON.stringify(body) : undefined

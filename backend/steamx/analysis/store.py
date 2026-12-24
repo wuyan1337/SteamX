@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from typing import Any
 
 from ..models import PresenceRow
@@ -50,6 +51,11 @@ def _tier(span: Span, a: list[PresenceRow], b: list[PresenceRow]) -> str:
     return "likely" if close else "clue"
 
 
+def _clip(rows: list[PresenceRow], since: float, until: float) -> list[PresenceRow]:
+    cut = [replace(r, started_at=max(r.started_at, since), ended_at=min(r.ended_at, until)) for r in rows]
+    return [r for r in cut if r.ended_at > r.started_at]
+
+
 def partners(con: sqlite3.Connection, steamid: str, since: float, until: float) -> list[dict[str, Any]]:
     """可能一起玩的好友，每段都带依据等级。隐身推断的时段不参与。"""
     friends = con.execute(
@@ -60,12 +66,12 @@ def partners(con: sqlite3.Connection, steamid: str, since: float, until: float) 
     for r in con.execute(
         "SELECT * FROM presence_spans WHERE (lobby IS NOT NULL OR server IS NOT NULL) AND ended_at > ? AND started_at < ?", (since, until)):
         sightings.setdefault(r["steamid"], []).append({"steamid": r["steamid"], "lobby": r["lobby"], "server": r["server"],
-                                                       "game": r["game_name"], "start": r["started_at"], "end": r["ended_at"]})
-    mine, out = presence(con, steamid, since, until), []
+                                                       "game": r["game_name"], "start": max(r["started_at"], since), "end": min(r["ended_at"], until)})
+    mine, out = _clip(presence(con, steamid, since, until), since, until), []
     if not any(r.game_id for r in mine):
         return []
     for f in friends:
-        rows = presence(con, f["steamid"], since, until)
+        rows = _clip(presence(con, f["steamid"], since, until), since, until)
         seen = sightings.get(steamid, []) + sightings.get(f["steamid"], [])
         spans = combine(same_game_spans(mine, rows) + lobby_spans(seen, steamid, f["steamid"]))
         if not spans:
@@ -73,5 +79,5 @@ def partners(con: sqlite3.Connection, steamid: str, since: float, until: float) 
         items = [{"start": s.start, "end": s.end, "game": s.game, "tier": _tier(s, mine, rows)} for s in spans]
         best = min(items, key=lambda i: ("very_likely", "likely", "clue").index(i["tier"]))["tier"]
         out.append({"steamid": f["steamid"], "name": f["name"], "avatar": f["avatar"], "tier": best,
-                    "seconds": sum(s.seconds for s in spans if s.end > s.start), "spans": items[-50:][::-1]})
+                    "seconds": sum(s.seconds for s, i in zip(spans, items, strict=True) if i["tier"] != "clue"), "spans": items[-50:][::-1]})
     return sorted(out, key=lambda p: (("very_likely", "likely", "clue").index(p["tier"]), -p["seconds"]))

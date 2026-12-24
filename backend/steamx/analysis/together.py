@@ -18,7 +18,7 @@ from typing import Any
 from ..models import PresenceRow
 from .hidden import HIDDEN_CLIENT, merge
 
-MIN_OVERLAP = 20 * 60
+MIN_OVERLAP = 12 * 60
 JOIN = 10 * 60  # spans of one pair this close together form one session
 
 
@@ -94,6 +94,8 @@ def lobby_spans(sightings: Sequence[dict[str, Any]], a: str, b: str) -> list[Spa
     spans: list[Span] = []
     for x in mine:
         for y in theirs:
+            if x["game"] and y["game"] and x["game"] != y["game"]:
+                continue
             for basis in ("lobby", "server"):
                 if x[basis] and x[basis] == y[basis]:
                     start, end = max(x["start"], y["start"]), min(x["end"], y["end"])

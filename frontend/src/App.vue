@@ -1,4 +1,5 @@
 <script setup>
+    import icon from '@/assets/icon.png';
     import { t } from '@/lib/i18n';
     import { ChartColumn, House, Settings, TriangleAlert, Users } from '@lucide/vue';
     import { computed, onMounted, onUnmounted, watch } from 'vue';
@@ -47,7 +48,7 @@
     <RouterView v-if="['login', 'setup'].includes(route.name) || !store.user" />
     <div v-else class="flex min-h-dvh">
         <nav :aria-label="t('主导航')"  class="bg-sidebar fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:h-dvh md:w-56 md:shrink-0 md:flex-col md:gap-1 md:border-t-0 md:border-r md:p-3">
-            <span class="hidden items-center gap-2 px-2 pt-1 pb-4 text-lg font-semibold md:flex"><img src="/favicon.svg" alt="" class="size-6" />SteamX</span>
+            <span class="hidden items-center gap-2 px-2 pt-1 pb-4 text-lg font-semibold md:flex"><img :src="icon" alt="" class="size-6" />SteamX</span>
             <TargetSwitcher class="mb-3 hidden md:block" />
             <RouterLink
                 v-for="[to, text, icon] in NAV"
