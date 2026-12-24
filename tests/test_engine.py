@@ -574,3 +574,17 @@ def test_unlock_while_offline_shows_before_playtime_grows(world):
     go(c, world, 300)
     after = [json.loads(r[0]) for r in c.con.execute(row)]
     assert len(after) == 1 and after[0]["unlock"] is None and after[0]["strong"]  # 时长到了，更新同一条
+
+
+def test_playtime_read_just_after_a_presence_sample_is_still_precise(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    go(c, world, 4 * 3600)
+    world.now += 40  # 时长比状态晚读 40 秒
+    world.games[A] = {730: 130}
+    c.con.execute("UPDATE jobs SET due_at = 0 WHERE kind = 'library'")
+    asyncio.run(c.run_due_jobs(limit=1000))
+    row = json.loads(c.con.execute("SELECT data FROM events WHERE kind = 'hidden'").fetchone()[0])
+    assert row["margin"] is not None and row["margin"] <= 120 and row["end"] - row["start"] == 1800

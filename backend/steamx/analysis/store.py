@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..models import PresenceRow
-from .hidden import LAG, HiddenPlay, detect_hidden_play
+from .hidden import COVER_GAP, LAG, HiddenPlay, detect_hidden_play
 from .together import Span, combine, lobby_spans, same_game_spans
 
 NEAR = 15 * 60  # 开始或结束相差在此以内，视为“一起进出”
@@ -35,7 +35,10 @@ def hidden_play(con: sqlite3.Connection, steamid: str, since: float, until: floa
     unlocks = [(f"{r['appid']}:{r['api']}", r["unlocked_at"]) for r in con.execute(
         "SELECT appid, api, unlocked_at FROM achievements WHERE steamid = ? AND unlocked_at BETWEEN ? AND ?", (steamid, lo, until))]
     played = [(f"{s['appid']}:{s['last_played']}", s["last_played"]) for s in samples if s["last_played"]]
-    found = detect_hidden_play(presence(con, steamid, lo, until), samples, checks, unlocks, played, names)
+    rows = presence(con, steamid, lo, until)
+    if rows and rows[-1].is_open and until - rows[-1].ended_at <= COVER_GAP:
+        rows[-1] = replace(rows[-1], ended_at=until)  # 状态每分钟才采一次，最后一次采样之后视为没变
+    found = detect_hidden_play(rows, samples, checks, unlocks, played, names)
     return [h for h in found if h.end > since]
 
 
