@@ -18,6 +18,7 @@ class Settings:
     presence_interval: float = 60
     target_library: float = 2 * MIN
     target_library_full: float = 30 * MIN  # 目标平时只读最近玩过的游戏，隔这么久才读一次完整游戏库
+    target_library_often: float = 6 * MIN  # 要勤读完整游戏库时的间隔。再密不行：同一个账号 4 小时读到四十多次就被 Steam 拒绝
     friend_library: float = 15 * MIN
     idle_library: float = 2 * HOUR
     private_library: float = 6 * HOUR

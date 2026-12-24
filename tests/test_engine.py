@@ -33,6 +33,7 @@ class World:
         self.cs2, self.wish, self.frame = None, {}, None
         self.shared = {}  # 借来的游戏
         self.owned_fail = self.recent_fail = None  # 只让游戏库或“最近玩过”失败
+        self.refuse = set()  # 只拒绝读这些人的游戏库
 
     def player(self, s, **kw):
         self.players[s] = {"steamid": s, "personaname": s[-4:], "avatarfull": "a", "communityvisibilitystate": 3,
@@ -89,8 +90,8 @@ class World:
             if self.recent_fail:
                 return self.recent_fail
             games = {**{a: m for a, m in (games or {}).items() if m}, **self.shared.get(q["steamid"], {})}
-        elif self.owned_fail:
-            return self.owned_fail
+        elif self.owned_fail or q["steamid"] in self.refuse:
+            return self.owned_fail or httpx.Response(429, json={"response": {}})
         body = {} if games is None else {"game_count": len(games), "games": [
             {"appid": a, "name": f"G{a}", "playtime_forever": m, "rtime_last_played": 0} for a, m in games.items()]}
         return httpx.Response(200, json={"response": body})
@@ -337,17 +338,38 @@ def test_rate_limit_pauses_jobs(world):
 
 def test_library_limit_leaves_the_rest_running(world):
     c = make(world)
-    c.add_target(A)
-    world.player(A)
+    for s in (A, sid(1), sid(2)):
+        c.add_target(s)
+        world.player(s)
 
     async def limited(_steamid):
         raise RateLimited("GetOwnedGames", 60)
 
     c.client.owned_games = limited
     asyncio.run(c.run_due_jobs())
-    assert c.paused_until == 0 and list(c.limited) == ["library"]
+    assert c.paused_until == 0 and list(c.limited) == ["library"]  # 接连三个人被拒，才算游戏库整个被限流
     due = {r[0] for r in c.con.execute("SELECT kind FROM jobs WHERE due_at <= ?", (T0,))}
-    assert "library" in due and "bans" not in due
+    assert "library" not in due and "bans" not in due  # 被拒的排到后面，其余的照常跑
+
+
+def test_one_refused_account_does_not_stop_the_rest(world):
+    c = make(world)
+    b = sid(1)
+    c.add_target(A)
+    world.friends = {A: [b]}
+    for s in (A, b):
+        world.player(s)
+        world.games[s] = {730: 100}
+    go(c, world, 1800)
+    world.refuse = {A}  # Steam 只拒绝读这一个人的游戏库
+    world.games[A] = world.games[b] = {730: 130}
+    go(c, world, 3600)
+    assert A in c.refused and not c.limited and c.paused_until == 0
+    assert dict(c.con.execute("SELECT steamid, MAX(minutes) FROM playtime_log GROUP BY 1").fetchall()) == {A: 130, b: 130}
+    assert owned_reads(c) < 20  # 被拒的人隔一阵才再试
+    world.refuse = set()
+    go(c, world, 1800)
+    assert A not in c.refused
 
 
 def test_friend_library_stays_within_steam_limit(world):
@@ -635,13 +657,13 @@ def test_target_playtime_comes_from_recently_played(world):
     world.owned_fail = httpx.Response(429)  # 游戏库被限流，时长照样读得到
     world.games[A] = {730: 130}
     go(c, world, 1800)
-    assert c._busy("library") and not c._busy("recent")
+    assert A in c.refused and not c._busy("recent")
     row = json.loads(c.con.execute("SELECT data FROM events WHERE kind = 'hidden'").fetchone()[0])
     assert row["margin"] is not None and row["margin"] <= 120
     world.owned_fail, world.recent_fail = None, httpx.Response(429)  # 反过来：改读完整游戏库
     world.games[A] = {730: 160}
     go(c, world, 1800)
-    assert c._busy("recent") and not c._busy("library") and c.paused_until == 0
+    assert c._busy("recent") and A not in c.refused and c.paused_until == 0
     assert c.con.execute("SELECT MAX(minutes) FROM playtime_log").fetchone()[0] == 160
 
 
@@ -656,28 +678,29 @@ def test_key_owner_keeps_exact_times(world):
 
     c.client.owned_games = owned
     go(c, world, 1800)
-    assert A in c.exact and len(c.library_calls) == 15  # 有启动时间的账号，完整游戏库照常读
+    assert A in c.exact and len(c.library_calls) == 5  # 有启动时间的账号，完整游戏库 6 分钟读一次
 
 
 def test_library_cap_follows_what_steam_allows(world):
     c = make(world)
-    c.add_target(A)
-    world.player(A)
-    world.games[A] = {730: 100}
+    for s in (A, sid(1), sid(2)):
+        c.add_target(s)
+        world.player(s)
+        world.games[s] = {730: 100}
     go(c, world, 60)
     c.library_calls.extend([world.now] * 700)
     world.now += 1800
     world.owned_fail = httpx.Response(429)
     asyncio.run(c.run_due_jobs())
-    assert c.library_cap == 560 and Collector(c.con, c.client, c.cfg, c.clock).library_cap == 560  # 读了 701 次被拒，留两成余量
+    assert c.library_cap == 564 and Collector(c.con, c.client, c.cfg, c.clock).library_cap == 564  # 读了 705 次被拒，留两成余量
     world.owned_fail = None
     go(c, world, 4 * 3600 + 900)
-    assert c.library_cap == 588 and c.recovered  # 四小时没再被拒，调回一点
+    assert c.library_cap == 592 and c.recovered and not c.refused  # 四小时没再被拒，调回一点
     c.library_calls.clear()
     world.now += 1800
     world.owned_fail = httpx.Response(429)
     asyncio.run(c.run_due_jobs())
-    assert c.library_cap == 588  # 没读几次就被拒：不是自己用掉的，不当成上限
+    assert c._busy("library") and c.library_cap == 592  # 没读几次就被拒：不是自己用掉的，不当成上限
 
 
 def test_zero_playtime_with_visible_play_is_hidden_playtime(world):
@@ -685,7 +708,9 @@ def test_zero_playtime_with_visible_play_is_hidden_playtime(world):
     c.add_target(A)
     world.player(A, personastate=1, gameid="730", gameextrainfo="CS2")
     world.games[A], world.cs2, world.achieved = {730: 0, 440: 0}, {"total_kills": 5}, True
-    go(c, world, 2 * 3600)
+    go(c, world, 1200)
+    world.player(A)  # 玩了 20 分钟就退出：公开的话时长早该大于 0
+    go(c, world, 2 * 3600 - 1200)
     assert c.con.execute("SELECT playtime_public FROM profiles").fetchone()[0] == 1  # 还不能确定
     go(c, world, 2 * 3600)
     assert c.con.execute("SELECT playtime_public FROM profiles").fetchone()[0] == 0 and "privacy" not in kinds(c)
