@@ -24,13 +24,41 @@
 
 ## 安装
 
-需要一台装了 [Docker](https://docs.docker.com/engine/install/) 的 Linux 服务器或电脑：
+### Linux
+
+先装好 [Docker](https://docs.docker.com/engine/install/)，然后运行：
 
 ```bash
-git clone https://github.com/wuyan1337/SteamX.git steamx && cd steamx && ./install.sh
+git clone https://github.com/wuyan1337/SteamX.git steamx
+cd steamx
+./install.sh
 ```
 
-装完会显示网址和随机密码。登录后按页面提示换密码、填 Steam API Key、添加要看的人。更新、远程访问、备份等见 [部署教程](docs/部署教程.md)。
+装完会显示网址和随机密码。更新：`git pull && ./install.sh`。
+
+### Windows
+
+先装好 [Git](https://git-scm.com/download/win) 和 [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)，打开 Docker Desktop 等它启动完，再在 PowerShell 里逐行运行：
+
+```powershell
+git clone https://github.com/wuyan1337/SteamX.git steamx
+cd steamx
+docker compose up -d --build --wait
+docker compose exec steamx cat /data/initial_password.txt
+```
+
+最后一行显示的是初始密码，网址是 http://127.0.0.1:8890 。更新时在 `steamx` 目录里运行：
+
+```powershell
+git pull
+docker compose up -d --build --wait
+```
+
+电脑关机、睡眠或退出 Docker Desktop 时不会记录。想一直记录，就关掉自动睡眠，并在 Docker Desktop 设置里打开开机启动。
+
+### 装好之后
+
+登录后按页面提示换密码、填 Steam API Key、添加要看的人。远程访问、备份、忘记密码等见 [部署教程](docs/部署教程.md)。
 
 ## 使用前请知道
 
@@ -41,7 +69,7 @@ git clone https://github.com/wuyan1337/SteamX.git steamx && cd steamx && ./insta
 
 ## 开发
 
-需要 [uv](https://docs.astral.sh/uv/) 和 Node.js：
+需要 [uv](https://docs.astral.sh/uv/) 和 Node.js。不用 Docker 直接运行只支持 Linux，Windows 请在 [WSL](https://learn.microsoft.com/windows/wsl/install) 里开发：
 
 ```bash
 uv sync && (cd frontend && npm ci && npm run build)
