@@ -47,8 +47,8 @@ def test_playtime_growing_while_offline_is_hidden_play():
     assert len(found) == 1
     h = found[0]
     assert h.game == "Counter-Strike 2" and h.evidence == {"playtime"}
-    # placed in the observed-offline time before the checks that saw it, minus a minute of rounding per check
-    assert abs(h.end - at(22)) <= 5 * 60 and 110 * 60 <= h.seconds <= 120 * 60
+    # four 30-minute steps; the check interval decides how precisely it can be placed
+    assert abs(h.end - at(22)) <= h.margin + 15 * 60 and h.seconds == 120 * 60
     assert at(13) < h.start  # never inside the visible session
 
 
@@ -119,7 +119,19 @@ def test_achievement_unlocked_while_appearing_offline():
 def test_session_running_across_checks_is_one_block():
     rows = [row(1, 0, 0, 24)]
     # 20:10-22:20 hidden; checks every 30 minutes
-    playtime = samples((20, 1000), (20.5, 1020), (21, 1050), (21.5, 1080), (22, 1110), (22.5, 1130))
+    playtime = samples((20, 1000), (21, 1030), (21.5, 1060), (22, 1090), (22.5, 1130))
     found = detect_hidden_play(rows, playtime, checks_every(0, 24))
     assert len(found) == 1
-    assert 120 * 60 <= found[0].seconds <= 130 * 60
+    assert found[0].seconds == 130 * 60 and abs(found[0].start - at(20 + 10 / 60)) <= found[0].margin + 60
+
+
+def test_two_sessions_are_told_apart():
+    # 10 minutes between checks, reads missing 1:42-2:57, presence with short gaps.
+    # 0:17-2:32 and 2:45-3:13, launch time decides when Steam's 30-minute steps appear.
+    rows = [row(1, 0, 0, 1.67), row(2, 0, 2.02, 2.02), row(3, 0, 2.95, 2.95), row(4, 0, 3.19, 6)]
+    checks = [at(m / 60) for m in (*range(1, 102, 10), 177, 187, 197, 207)]
+    playtime = samples((1 / 60, 1000), (51 / 60, 1030), (81 / 60, 1060), (177 / 60, 1135), (197 / 60, 1163))
+    found = detect_hidden_play(rows, playtime, checks)
+    assert [h.seconds / 60 for h in found] == [135, 28]
+    for h, start in zip(found, (17, 165), strict=True):
+        assert h.margin <= 5 * 60 and abs(h.start - at(start / 60)) <= h.margin

@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import time
 import zlib
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,7 @@ from ..steam.api import InvalidKey, RateLimited, SteamClient, SteamError
 from ..steam.community import CommunityBlocked, CommunityClient, CommunityError, Item, Page
 
 log = logging.getLogger(__name__)
+LIBRARY_WINDOW = 4 * 3600  # Steam 对读取游戏库的限制按 4 小时恢复
 SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
 FRIEND_JOBS = ("library", "friends", "bans")
 API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups", "screenshots", "artworks", "guides", "cs2", "wishlist", "look")
@@ -45,6 +47,9 @@ class Collector:
         self.con, self.client, self.cfg, self.clock = con, client, settings, clock
         self.community = community
         self.paused_until = 0.0
+        self.limited: dict[str, tuple[float, int]] = {}  # 单项被限流：任务 → (恢复时间, 连续次数)
+        self.library_calls = deque(r[0] for r in con.execute(
+            "SELECT at FROM library_checks WHERE at > ? ORDER BY at", (clock() - LIBRARY_WINDOW,)))
         # 存库：重启后也要等满，不能马上再去碰限制
         paused = con.execute("SELECT until FROM pauses WHERE source = 'community'").fetchone()
         self.community_paused_until = paused[0] if paused else 0.0
@@ -198,35 +203,62 @@ class Collector:
                 return 60  # 有人刚从列表里消失，尽快复查确认
             return getattr(c, "target_details" if kind == "group_names" else f"target_{kind}")
         value = {"library": c.friend_library, "friends": c.friend_friends, "bans": c.friend_bans}[kind]
-        if kind == "library" and self.clock() - (profile["last_seen_active"] or profile["added_at"]) > c.idle_after:
-            value = c.idle_library
+        if kind == "library":
+            if profile["playtime_public"] == 0:
+                value = c.private_library
+            elif self.clock() - (profile["last_seen_active"] or profile["added_at"]) > c.idle_after:
+                value = c.idle_library
+            value *= self._library_stretch()
         return value * 4 if calls >= c.soft_limit else value
 
+    def _library_stretch(self) -> float:
+        """好友多到按正常频率会超出 Steam 的限制时，间隔放长到几倍。"""
+        c, now = self.cfg, self.clock()
+        private, idle, total = self.con.execute(
+            """SELECT COALESCE(SUM(playtime_public IS 0), 0),
+                 COALESCE(SUM(playtime_public IS NOT 0 AND COALESCE(last_seen_active, added_at) < ?), 0), COUNT(*)
+               FROM profiles WHERE active AND role = 'friend'""", (now - c.idle_after,)).fetchone()
+        wanted = private / c.private_library + idle / c.idle_library + (total - private - idle) / c.friend_library
+        return max(1.0, wanted * LIBRARY_WINDOW / (c.library_budget * 0.9))
+
     async def run_due_jobs(self, limit: int = 50) -> int:
-        """跑到期任务，返回处理数量。限流时整体暂停，单个任务失败则指数退避。"""
+        """跑到期任务，返回处理数量。某一项被限流只停这一项，两项都被限流才整体暂停；单个任务失败则指数退避。"""
         calls = self.calls_today()
         if calls >= self.cfg.hard_limit or self.clock() < self.paused_until:
             return 0
+        now = self.clock()
+        while self.library_calls and self.library_calls[0] <= now - LIBRARY_WINDOW:
+            self.library_calls.popleft()
+        kinds = [k for k in API_JOBS if self.limited.get(k, (0, 0))[0] <= now]
         rows = self.con.execute(
             f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
-               WHERE j.due_at <= ? AND p.active AND j.kind IN ({','.join('?' * len(API_JOBS))})
+               WHERE j.due_at <= ? AND p.active AND j.kind IN ({','.join('?' * len(kinds))})
+                 AND (j.kind <> 'library' OR p.role = 'target' OR ?)
                ORDER BY p.role = 'target' DESC, j.due_at LIMIT ?""",
-            (self.clock(), *API_JOBS, limit),
+            (now, *kinds, len(self.library_calls) < self.cfg.library_budget, limit),
         ).fetchall()
         done = 0
         bans = [r for r in rows if r["kind"] == "bans"]
         batches = [("bans", bans)] if bans else []
         batches += [(r["kind"], [r]) for r in rows if r["kind"] != "bans"]
         for kind, group in batches:
+            if self.limited.get(kind, (0, 0))[0] > self.clock():
+                continue
             try:
                 if kind == "bans":
                     await self._bans([r["steamid"] for r in group])
                 else:
                     await getattr(self, f"_{kind}")(group[0])
+                self.limited.pop(kind, None)
             except RateLimited as exc:
-                self.paused_until = self.clock() + max(60.0, exc.retry_after)
-                log.warning("%s，暂停 %.0f 秒", exc, max(60.0, exc.retry_after))
-                break
+                streak = self.limited.get(kind, (0, 0))[1]
+                wait = max(exc.retry_after, min(900.0, 60.0 * 2**streak))
+                self.limited[kind] = (self.clock() + wait, streak + 1)
+                log.warning("%s，这一项暂停 %.0f 秒", exc, wait)
+                if sum(until > self.clock() for until, _ in self.limited.values()) > 1:
+                    self.paused_until = self.clock() + max(60.0, exc.retry_after)
+                    break
+                continue
             except InvalidKey:
                 raise
             except SteamError as exc:
@@ -250,6 +282,7 @@ class Collector:
 
     async def _library(self, profile: sqlite3.Row) -> None:
         steamid = profile["steamid"]
+        self.library_calls.append(self.clock())
         games = await self.client.owned_games(steamid)
         now = self.clock()
         with transaction(self.con):
@@ -370,20 +403,21 @@ class Collector:
             self.con.execute("UPDATE profiles SET look = ? WHERE steamid = ?", (json.dumps(new, ensure_ascii=False), steamid))
 
     def _record_hidden(self, steamid: str) -> None:
-        """时长在显示离线时增长：写入动态；同一段继续增长时更新原来那条。"""
-        now = self.clock()
+        """时长在显示离线时增长：写入动态；同一段有了新依据就更新原来那条。"""
+        now, used = self.clock(), set()
         for h in hidden_play(self.con, steamid, now - 2 * 86400, now):
-            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong}
+            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin}
             for row in self.con.execute(
                 "SELECT id, data FROM events WHERE steamid = ? AND kind = 'hidden' ORDER BY id DESC LIMIT 20", (steamid,)
             ).fetchall():
                 old = json.loads(row["data"])
-                if old["appid"] == h.appid and h.start <= old["end"] + 1800 and h.end >= old["start"] - 1800:
-                    data["start"], data["end"] = min(old["start"], h.start), max(old["end"], h.end)
+                if row["id"] not in used and old["appid"] == h.appid and h.start < old["end"] and h.end > old["start"]:
+                    used.add(row["id"])
                     self.con.execute("UPDATE events SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), row["id"]))
                     break
             else:
                 self._event(steamid, "hidden", **data)
+                used.add(self.con.execute("SELECT last_insert_rowid()").fetchone()[0])
 
     def _playtime(self, steamid: str, appid: int, at: float, minutes: int, last_played: int | None) -> None:
         self.con.execute("INSERT OR REPLACE INTO playtime_log VALUES (?, ?, ?, ?, ?)", (steamid, appid, at, minutes, last_played))

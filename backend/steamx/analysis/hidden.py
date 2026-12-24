@@ -7,8 +7,11 @@ those with what the tracker saw recovers some of that hidden play.
 The rules are conservative on purpose:
 
 * Only time the tracker *observed as offline* can hold hidden play. Time it was not
-  watching (tracker stopped, Steam unreachable, profile private) never does, and playtime
-  that could have been earned during such a gap is put down to the gap.
+  watching (tracker stopped, Steam unreachable, profile private) does not, except gaps of up
+  to `BRIDGE` with "offline" on both sides. Playtime that could have been earned during a
+  longer gap is put down to the gap.
+* While a game runs, Steam adds playtime in steps of exactly 30 minutes counted from launch,
+  and the remainder on exit. That gives start and end of every session (see `_fit`).
 * Visible play of the same game explains playtime first, including play that Steam reports
   up to `LAG` later. Time spent visibly online without a game also counts against hidden
   play, in case Steam simply did not show the game.
@@ -17,8 +20,8 @@ The rules are conservative on purpose:
 * Playtime that only shows up long after it was earned (Steam's offline mode syncing later)
   cannot be placed in time and is left out.
 
-The placement inside the window is an estimate: Steam reports playtime in whole minutes and
-can lag behind, so hidden play is shown as "about here", never as exact session times.
+The result is as precise as the library checks are frequent; `margin` says how far off start
+and end can be. Playtime mixed with visible play is only placed roughly (no margin).
 """
 from __future__ import annotations
 
@@ -41,6 +44,9 @@ UNLOCK_LEAD = 10 * 60  # an achievement unlock proves play shortly before it
 EXTEND_GAP = 45 * 60  # unlocks this close together belong to one hidden session
 NEAR_VISIBLE = 10 * 60  # evidence this close to visible play is not hidden play
 COVER_GAP = 180  # presence rows closer than this count as one continuous observation
+TICK = 30 * 60  # Steam's playtime step while a game is running
+FIT_ERROR = 90  # minute rounding and request delays
+BRIDGE = 3600  # an unwatched gap this short, offline on both sides, counts as offline
 JOIN_GAP = 180  # hidden blocks of one game closer than this are one session
 
 
@@ -51,6 +57,7 @@ class HiddenPlay:
     appid: int | None
     game: str | None
     evidence: set[str] = field(default_factory=set)  # playtime | achievement | last_played
+    margin: float | None = None  # start and end are off by at most this; None: rough placement
 
     @property
     def seconds(self) -> float:
@@ -71,6 +78,7 @@ class HiddenPlay:
             "game": self.game,
             "evidence": sorted(self.evidence),
             "strong": self.strong,
+            "margin": self.margin,
         }
 
 
@@ -192,6 +200,45 @@ def _take_forward(room: Sequence[Interval], amount: float, start: float) -> list
     return merge(picked)
 
 
+def _fit(growths: Iterable[tuple[float, float, float] | None]) -> list[tuple[float, float, float]]:
+    """Sessions (start, end, margin) behind playtime growths (check before, check after, seconds).
+
+    A session launched at S shows S+30min, S+60min, ... and the remainder on exit, so each growth
+    narrows down S; one that fits no running session starts a new one. None separates growths
+    that cannot belong together.
+    """
+    out: list[tuple[float, float, float]] = []
+    cur: tuple[float, float, float] | None = None  # earliest start, latest start, seconds played
+    free = float("-inf")  # the previous session ended no earlier than this
+
+    def close() -> None:
+        nonlocal cur, free
+        if cur:
+            a, b, played = cur
+            out.append(((a + b) / 2, (a + b) / 2 + played, (b - a) / 2))
+            free, cur = a + played, None
+
+    for growth in growths:
+        if growth is None:
+            close()
+            continue
+        before, after, seconds = growth
+        if cur:
+            played = cur[2] + seconds
+            a, b = max(cur[0], before - played - FIT_ERROR), min(cur[1], after - played + FIT_ERROR)
+            if a <= b:
+                cur = (a, b, played)
+            else:
+                close()
+        if cur is None:
+            b = after - seconds
+            cur = (min(b, max(before - seconds, free)), b, seconds)
+        if seconds % TICK:
+            close()  # a remainder: the game was closed
+    close()
+    return out
+
+
 def detect_hidden_play(
     rows: Sequence[PresenceRow],
     playtime: Sequence[dict],
@@ -214,6 +261,9 @@ def detect_hidden_play(
         return []
     watched = covered(rows)
     offline = merge(((r.started_at, r.ended_at) for r in rows if r.state == 0), gap=COVER_GAP)
+    bridges = [(a.ended_at, b.started_at) for a, b in pairwise(rows)
+               if a.state == b.state == 0 and COVER_GAP < b.started_at - a.ended_at <= BRIDGE]
+    watched, offline = merge([*watched, *bridges], gap=COVER_GAP), merge([*offline, *bridges], gap=COVER_GAP)
     visible_any = merge(((r.started_at, r.ended_at) for r in rows if r.state != 0), gap=COVER_GAP)
     online_idle = merge((r.started_at, r.ended_at) for r in rows if r.state != 0 and not (r.game_id or r.game_name))
     visible: dict[str, list[Interval]] = defaultdict(list)
@@ -247,6 +297,8 @@ def detect_hidden_play(
         added_until = float("-inf")
         carry = 0.0  # a small unexplained amount from the previous check, if play went on
         session_end: float | None = None  # end of the hidden block placed at the previous check
+        growths: list[tuple[float, float, float] | None] = []  # growth earned entirely while offline
+        fit_played: list[float] = []  # "last played" times that support those
         for prev, cur in pairwise(samples):
             t = float(cur["at"])
             i = bisect_left(checks, t) - 1
@@ -255,6 +307,7 @@ def detect_hidden_play(
                 added_until = max(added_until, t)
                 pool.clear()
                 carry = 0.0
+                growths.append(None)
                 continue
             t1 = checks[i]
             delta = (int(cur["minutes"]) - int(prev["minutes"])) * 60.0
@@ -278,6 +331,17 @@ def detect_hidden_play(
                 explained += take
                 if pool[0][1] <= 0:
                     pool.pop(0)
+            moved = [x for x in lp if float(prev["at"]) < x <= hi]
+            seg = _containing(offline, t)
+            if not explained and seg and seg[0] <= t1 - delta:
+                carry, session_end = 0.0, None
+                if moved and max(moved) < lo:
+                    growths.append(None)  # "last played" points to long before the window: a late sync
+                else:
+                    growths.append((t1, t, delta))
+                    fit_played += [x for x in moved if not _near(visible_any, x, NEAR_VISIBLE)]
+                continue
+            growths.append(None)
             slack = ROUNDING + (max(VISIBLE_SLACK, 0.1 * explained) if explained else 0.0)
             unexplained = delta - explained - slack
             unwatched = length(subtract([(lo, hi)], watched))
@@ -289,7 +353,6 @@ def detect_hidden_play(
                 if unwatched <= 0 and idle <= 0:
                     carry = max(0.0, suspicious)  # perhaps the first minutes of a longer session
                 continue
-            moved = [x for x in lp if float(prev["at"]) < x <= hi]
             if moved and max(moved) < lo:
                 continue  # "last played" points to long before the window: a late sync
             room = subtract(clip(offline, lo, hi), claimed())
@@ -311,6 +374,15 @@ def detect_hidden_play(
             for a, b in pieces:
                 found.append(HiddenPlay(a, b, appid, names.get(appid), set(evidence)))
             session_end = max(b for _a, b in pieces) if pieces else None
+
+        for start, end, margin in _fit(growths):
+            pieces = subtract(clip(offline, start, end), claimed())
+            if length(pieces) < MIN_HIDDEN:
+                continue
+            evidence = {"playtime"}
+            if any(start - margin - ROUNDING <= x <= end + margin + ROUNDING for x in fit_played):
+                evidence.add("last_played")
+            found += [HiddenPlay(a, b, appid, names.get(appid), set(evidence), margin) for a, b in pieces]
 
     # -- 2. achievements unlocked while appearing offline -------------------------------
     for ref, unlocked_at in sorted(unlocks, key=lambda x: x[1]):
@@ -342,7 +414,8 @@ def _merge_hidden(items: list[HiddenPlay]) -> list[HiddenPlay]:
         if h.end - h.start < 60:
             continue
         last = out[-1] if out else None
-        if last and last.appid == h.appid and h.start - last.end <= JOIN_GAP:
+        fitted = last and last.margin is not None and h.margin is not None  # separate sessions stay separate
+        if last and not fitted and last.appid == h.appid and h.start - last.end <= JOIN_GAP:
             last.end = max(last.end, h.end)
             last.evidence |= h.evidence
         else:

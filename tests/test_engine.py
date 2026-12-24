@@ -322,9 +322,37 @@ def test_rate_limit_pauses_jobs(world):
     c.add_target(A)
     world.fail = httpx.Response(429, headers={"Retry-After": "300"})
     asyncio.run(c.run_due_jobs())
-    assert world.requests == 1 and c.paused_until == T0 + 300
+    assert world.requests == 2 and c.paused_until == T0 + 300  # 两项都被拒绝才整体暂停
     asyncio.run(c.run_due_jobs())
-    assert world.requests == 1
+    assert world.requests == 2
+
+
+def test_library_limit_leaves_the_rest_running(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+
+    async def limited(_steamid):
+        raise RateLimited("GetOwnedGames", 60)
+
+    c.client.owned_games = limited
+    asyncio.run(c.run_due_jobs())
+    assert c.paused_until == 0 and list(c.limited) == ["library"]
+    due = {r[0] for r in c.con.execute("SELECT kind FROM jobs WHERE due_at <= ?", (T0,))}
+    assert "library" in due and "bans" not in due
+
+
+def test_friend_library_stays_within_steam_limit(world):
+    c = make(world)
+    c.add_target(A)
+    friends = [sid(i) for i in range(1, 801)]
+    for f in friends:
+        c._ensure_profile(f, "friend")
+    row = c.con.execute("SELECT * FROM profiles WHERE steamid = ?", (friends[0],)).fetchone()
+    assert 800 * 4 * 3600 / c._interval("library", row, 0) <= c.cfg.library_budget
+    c.library_calls.extend([T0] * c.cfg.library_budget)
+    c.con.execute("UPDATE jobs SET due_at = CASE WHEN kind = 'library' THEN 0 ELSE ? END", (T0 + DAY,))
+    assert asyncio.run(c.run_due_jobs()) == 1  # 用满后只读目标
 
 
 def test_error_kinds(world):

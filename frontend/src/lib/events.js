@@ -62,7 +62,9 @@ export function describe(e) {
             return item(Gamepad2, d.old ? t('从 {a} 换到 {b}', { a: d.old, b: d.new }) : t('开始玩 {game}', { game: d.new }));
         case 'hidden':
             return item(EyeOff, t('显示离线时玩了 {game}', { game }),
-                t('推断约 {d}，大概在 {a}–{b}', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end) }));
+                d.margin == null
+                    ? t('推断约 {d}，大概在 {a}–{b}', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end) })
+                    : t('推断 {d}，{a}–{b}（前后 {n} 分钟）', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end), n: Math.max(1, Math.ceil(d.margin / 60)) }));
         case 'cs2':
             return item(Crosshair, t('CS2 新增 {k} 杀 {d} 死', { k: d.kills, d: d.deaths }),
                 [cs2Text(d), d.unseen && t('没显示在玩，可能隐身')].filter(Boolean).join(' · '));

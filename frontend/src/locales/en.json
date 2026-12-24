@@ -159,6 +159,8 @@
     "按成为好友的时间": "By friends since",
     "换成你自己的密码": "Choose your own password",
     "排序": "Sort",
+    "推断 {d}，{a}–{b}（前后 {n} 分钟）": "Estimated {d}, {a}–{b} (±{n} min)",
+    "Steam 限制了游戏时长的读取，隐身判断会晚一些": "Steam is limiting playtime reads; hidden play will show up late",
     "推断约 {d}，大概在 {a}–{b}": "Estimated {d}, around {a}–{b}",
     "推荐": "Recommended",
     "推荐 {game}": "Recommends {game}",
