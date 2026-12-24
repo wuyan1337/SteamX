@@ -51,7 +51,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ## xyy1337/SteamRecorder（提交 d6896ea，本项目的衍生版）
-用于图标、CS2 比赛和队友页面、frontend/src/lib/cs2.js、analysis/store.py 和 together.py 的部分修正。
+用于 CS2 比赛和队友页面、frontend/src/lib/cs2.js、analysis/store.py 和 together.py 的部分修正。
 
 MIT License
 

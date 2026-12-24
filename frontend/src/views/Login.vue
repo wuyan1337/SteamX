@@ -1,5 +1,4 @@
 <script setup>
-    import icon from '@/assets/icon.png';
     import { ref } from 'vue';
     import { useRouter } from 'vue-router';
     import { Button } from '@/components/ui/button';
@@ -32,7 +31,7 @@
 <template>
     <main class="flex min-h-dvh items-center justify-center p-6">
         <form class="w-full max-w-xs" @submit.prevent="submit">
-            <img :src="icon" alt="" class="mb-4 size-10" />
+            <img src="/favicon.svg" alt="" class="mb-4 size-10" />
             <h1 class="mb-6 text-xl font-semibold">{{ t('登录 SteamX') }}</h1>
             <label for="password" class="mb-1.5 block font-medium">{{ t('密码') }}</label>
             <Input id="password" v-model="password" type="password" autocomplete="current-password" autofocus required />
