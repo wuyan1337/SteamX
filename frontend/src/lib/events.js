@@ -47,6 +47,14 @@ const VISIBILITY = { 1: '私密', 2: '仅好友', 3: '公开' };
 const STEAM_BADGES = { 1: '获得 Steam 服役 {n} 年徽章', 2: '获得 Steam 社区徽章（{n} 级）', 13: '获得游戏收藏家徽章（{n} 款游戏）' };
 const shown = (field, v) => (field === 'visibility' ? t(VISIBILITY[v] ?? '未知') : v || t('空'));
 
+/** 隐身推断的时间：能定准的写“约”，定不准的写“大概”。 */
+function hiddenText(d) {
+    if (d.unlock) return t('{time} 解锁过成就', { time: clock(d.unlock) });
+    const [a, b, long] = [clock(d.start), clock(d.end), duration(d.end - d.start)];
+    if (d.open) return t('约 {a} 开始，至少 {d}', { a, d: long });
+    return t(d.margin == null || d.margin > 900 ? '大概 {a}–{b} · {d}' : '约 {a}–{b} · {d}', { a, b, d: long });
+}
+
 /** 返回 { icon, text, detail, link }；全部作为纯文本渲染。 */
 export function describe(e) {
     const d = e.data;
@@ -60,14 +68,10 @@ export function describe(e) {
             if (!d.new) return item(Gamepad2, t('退出 {game}', { game: d.old }));
             return item(Gamepad2, d.old ? t('从 {a} 换到 {b}', { a: d.old, b: d.new }) : t('开始玩 {game}', { game: d.new }));
         case 'hidden':
-            return item(EyeOff, d.open ? t('可能正在隐身玩 {game}', { game }) : d.online ? t('在线但没显示游戏时玩了 {game}', { game }) : t('显示离线时玩了 {game}', { game }),
-                d.unlock ? t('{time} 解锁了成就，当时在玩；时长等 Steam 更新', { time: clock(d.unlock) }) : d.open
-                    ? t('约 {a} 开始，已玩至少 {d}，还没看到退出', { a: clock(d.start), d: duration(d.end - d.start) }) : d.margin == null
-                    ? t('推断约 {d}，大概在 {a}–{b}', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end) })
-                    : t('推断 {d}，{a}–{b}（前后 {n} 分钟）', { d: duration(d.end - d.start), a: clock(d.start), b: clock(d.end), n: Math.max(1, Math.ceil(d.margin / 60)) }));
+            return item(EyeOff, t(d.open ? '隐身在玩 {game}' : d.online ? '玩了 {game}，但没显示' : '隐身玩了 {game}', { game }), hiddenText(d));
         case 'cs2':
             return item(Crosshair, t('CS2 新增 {k} 杀 {d} 死', { k: d.kills, d: d.deaths }),
-                [cs2Text(d), d.unseen && t('没显示在玩，可能隐身')].filter(Boolean).join(' · '));
+                [cs2Text(d), d.unseen && t('可能隐身')].filter(Boolean).join(' · '));
         case 'game_added': return item(PackagePlus, t('游戏库多了 {game}', { game }));
         case 'game_removed': return item(PackageMinus, t('游戏库少了 {game}', { game }), t('可能是退款、移除或设为私密'));
         case 'wishlist_added': return item(Heart, t('愿望单加入 {game}', { game }));

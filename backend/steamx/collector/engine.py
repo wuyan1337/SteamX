@@ -516,10 +516,10 @@ class Collector:
                 old = json.loads(row["data"])
                 if row["id"] not in used and old["appid"] == h.appid and h.start < old["end"] and h.end > old["start"]:
                     used.add(row["id"])
-                    self.con.execute("UPDATE events SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), row["id"]))
+                    self.con.execute("UPDATE events SET at = ?, data = ? WHERE id = ?", (h.end, json.dumps(data, ensure_ascii=False), row["id"]))
                     break
             else:
-                self._event(steamid, "hidden", **data)
+                self._event(steamid, "hidden", when=h.end, **data)  # 按游玩时间排，不按发现时间
                 used.add(self.con.execute("SELECT last_insert_rowid()").fetchone()[0])
         for i in self._open_hidden(steamid):
             if i not in used:

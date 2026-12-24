@@ -194,7 +194,7 @@
                 </table>
             </template>
             <template #partners>
-                <p class="text-muted-foreground my-3">{{ t('最近 30 天的推测。“很可能”是同一房间或服务器；“可能”是玩同一款游戏，且开始或结束时间接近；“线索”只是时间重叠。') }}</p>
+                <p class="text-muted-foreground my-3">{{ t('最近 30 天。很可能：同房间或服务器；可能：同时进出同一游戏；线索：只是时间重叠。') }}</p>
                 <LoadState v-if="!lists.partners" :error="failed.partners" @retry="loadList('partners')" />
                 <p v-else-if="!partners.length" class="py-4">{{ t('还没有发现一起玩的记录。') }}</p>
                 <ul v-else class="divide-y">

@@ -60,7 +60,7 @@
             <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium">{{ t('时间') }}</th><th class="text-right font-medium">{{ t('比赛') }}</th><th class="text-right font-medium">{{ t('击杀') }}</th><th class="text-right font-medium">{{ t('死亡') }}</th><th class="hidden text-right font-medium sm:table-cell">{{ t('爆头率') }}</th><th class="text-right font-medium">MVP</th></tr></thead>
             <tbody>
                 <tr v-for="r in data.recent" :key="r.id" class="border-b last:border-b-0">
-                    <td class="py-2 pr-2">{{ dateTime(r.at) }}<span v-if="r.unseen" class="text-muted-foreground block">{{ t('没显示在玩，可能隐身') }}</span></td>
+                    <td class="py-2 pr-2">{{ dateTime(r.at) }}<span v-if="r.unseen" class="text-muted-foreground block">{{ t('可能隐身') }}</span></td>
                     <td class="text-right" :title="cs2Text(r)">{{ r.matches ? t('{w} 胜 / {n}', { w: r.match_wins, n: r.matches }) : '—' }}</td>
                     <td class="text-right">{{ r.kills }}</td><td class="text-right">{{ r.deaths }}</td>
                     <td class="hidden text-right sm:table-cell">{{ percent(r.headshots, r.kills) }}</td><td class="text-right">{{ r.mvps }}</td>
