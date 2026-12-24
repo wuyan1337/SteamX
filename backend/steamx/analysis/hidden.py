@@ -205,9 +205,11 @@ def _fit(growths: Iterable[tuple[float, float, float] | None]) -> list[tuple[flo
 
     A session launched at S shows S+30min, S+60min, ... and the remainder on exit, so each growth
     narrows down S; one that fits no running session starts a new one. None separates growths
-    that cannot belong together.
+    that cannot belong together. When checks are far apart, the last steps before an exit may
+    belong to the next session instead: the middle split is used and the margin covers them all.
     """
     out: list[tuple[float, float, float]] = []
+    exits: list[tuple[float, float, float] | None] = []  # the growth that ended each session
     cur: tuple[float, float, float] | None = None  # earliest start, latest start, seconds played
     free = float("-inf")  # the previous session ended no earlier than this
 
@@ -216,11 +218,15 @@ def _fit(growths: Iterable[tuple[float, float, float] | None]) -> list[tuple[flo
         if cur:
             a, b, played = cur
             out.append(((a + b) / 2, (a + b) / 2 + played, (b - a) / 2))
+            exits.append(last if last and last[2] % TICK else None)
             free, cur = a + played, None
 
+    last: tuple[float, float, float] | None = None
     for growth in growths:
         if growth is None:
             close()
+            if exits:
+                exits[-1] = None
             continue
         before, after, seconds = growth
         if cur:
@@ -233,9 +239,23 @@ def _fit(growths: Iterable[tuple[float, float, float] | None]) -> list[tuple[flo
         if cur is None:
             b = after - seconds
             cur = (min(b, max(before - seconds, free)), b, seconds)
+        last = growth
         if seconds % TICK:
             close()  # a remainder: the game was closed
+    last = None
     close()
+    for i, exit_growth in enumerate(exits[:-1]):
+        if exit_growth is None:
+            continue
+        (start, end, margin), (next_start, next_end, next_margin) = out[i], out[i + 1]
+        before, after, seconds = exit_growth
+        if next_start - next_margin > after:
+            continue  # the next session was launched after this check
+        most = min(seconds - 1, end + margin - before) // TICK
+        if most > 0:
+            shift, extra = (most + 1) // 2 * TICK, max((most + 1) // 2, most // 2) * TICK
+            out[i] = (start, end - shift, margin + extra)
+            out[i + 1] = (next_start - shift, next_end, next_margin + extra)
     return out
 
 

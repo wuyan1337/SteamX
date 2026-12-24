@@ -127,11 +127,12 @@ def test_session_running_across_checks_is_one_block():
 
 def test_two_sessions_are_told_apart():
     # 10 minutes between checks, reads missing 1:42-2:57, presence with short gaps.
-    # 0:17-2:32 and 2:45-3:13, launch time decides when Steam's 30-minute steps appear.
+    # Real play: 0:20-2:05 and 2:17-3:15. 135+28 minutes would fit the reads too, so the margin covers both.
     rows = [row(1, 0, 0, 1.67), row(2, 0, 2.02, 2.02), row(3, 0, 2.95, 2.95), row(4, 0, 3.19, 6)]
     checks = [at(m / 60) for m in (*range(1, 102, 10), 177, 187, 197, 207)]
     playtime = samples((1 / 60, 1000), (51 / 60, 1030), (81 / 60, 1060), (177 / 60, 1135), (197 / 60, 1163))
     found = detect_hidden_play(rows, playtime, checks)
-    assert [h.seconds / 60 for h in found] == [135, 28]
-    for h, start in zip(found, (17, 165), strict=True):
-        assert h.margin <= 5 * 60 and abs(h.start - at(start / 60)) <= h.margin
+    assert [h.seconds / 60 for h in found] == [105, 58]
+    for h, start, end in zip(found, (20, 137), (125, 195), strict=True):
+        assert abs(h.start - at(start / 60)) <= 5 * 60 and abs(h.end - at(end / 60)) <= 5 * 60
+        assert 30 * 60 <= h.margin <= 36 * 60
