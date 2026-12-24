@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -216,6 +216,12 @@ def create_app(collector: Collector, auth: Auth, *, collect: bool = True, dist: 
         p["achievements"] = con.execute("SELECT COUNT(*) FROM achievements WHERE steamid = ?", (steamid,)).fetchone()[0]
         p["tracked_since"] = con.execute("SELECT MIN(started_at) FROM presence_spans WHERE steamid = ?", (steamid,)).fetchone()[0]
         return p
+
+    @app.post("/api/profiles/{steamid}/load")
+    async def load_view(steamid: str, section: Annotated[Literal["profile", "achievements", "items"], Body(embed=True)]) -> dict[str, bool]:
+        """打开好友页面时才读这一页的内容；还没读完时前端过几秒再来问。"""
+        profile_or_404(steamid)
+        return {"busy": collector.view(steamid, section)}
 
     @app.get("/api/profiles/{steamid}/timeline")
     async def timeline(steamid: str, days: Annotated[int, Query(ge=1, le=60)] = 7) -> dict[str, Any]:

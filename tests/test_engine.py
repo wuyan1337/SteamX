@@ -430,3 +430,72 @@ def test_day_with_200_friends_stays_in_budget(world):
     print(json.dumps(usage), size)
     assert sum(usage.values()) < 20_000
     assert c.con.execute("SELECT COUNT(*) FROM presence_spans").fetchone()[0] == 201
+
+
+def view_friend(c, world):
+    b = sid(1)
+    c.add_target(A)
+    world.friends = {A: [b], b: [A]}
+    world.player(A)
+    world.player(b)
+    world.games[b], world.achieved = {730: 100, 440: 5}, True
+    world.files, world.wish = ["s1", "s2"], {570: 9}
+    go(c, world, 3600)
+    return b
+
+
+def test_friend_details_are_read_only_when_opened(world):
+    c = make(world)
+    b = view_friend(c, world)
+    count = lambda sql: c.con.execute(sql, (b,)).fetchone()[0]
+    assert count("SELECT COUNT(*) FROM achievements WHERE steamid = ?") == 0
+    assert c.view(b, "achievements") and c.view(b, "items") and c.view(b, "profile")
+    go(c, world, 120)
+    assert not any(c.view(b, s) for s in ("achievements", "items", "profile"))
+    assert count("SELECT COUNT(*) FROM achievements WHERE steamid = ?") == 1
+    assert count("SELECT level FROM profiles WHERE steamid = ?") == 5
+    assert count("SELECT COUNT(*) FROM items WHERE steamid = ? AND kind IN ('screenshot', 'wishlist')") == 3
+    assert kinds(c, b) == [] and past(c, b) == []  # 好友的旧内容不进动态
+    assert {r[0] for r in c.con.execute("SELECT kind FROM jobs WHERE steamid = ?", (b,))} == {"library", "friends", "bans"}
+    world.files.append("s3")
+    go(c, world, 1800)
+    assert c.view(b, "items")  # 过了半小时再打开，重新读
+    go(c, world, 120)
+    assert count("SELECT COUNT(*) FROM items WHERE steamid = ? AND kind = 'screenshot'") == 3 and kinds(c, b) == []
+
+
+def test_opened_friend_becomes_target_with_full_history(world):
+    c = make(world)
+    b = view_friend(c, world)
+    c.view(b, "achievements")
+    c.view(b, "items")
+    go(c, world, 120)
+    c.add_target(b)
+    go(c, world, 120)
+    old = sorted(k for k, _ in past(c, b))
+    assert old == ["achievement", "friend_added", "screenshot_added", "screenshot_added", "wishlist_added"] and kinds(c, b) == []
+    world.files.append("s3")
+    go(c, world, 7 * 3600)
+    assert kinds(c, b) == ["screenshot_added"]
+    assert c.view(b, "items") is False  # 目标本来就在采集
+
+
+def test_view_skips_private_and_outsiders_and_gives_up(world):
+    c = make(world)
+    b = view_friend(c, world)
+    assert c.view(sid(9), "items") is False
+    world.player(b, communityvisibilitystate=1)
+    go(c, world, 60)
+    assert c.view(b, "items") is False
+    world.player(b)
+    go(c, world, 60)
+    c.view(b, "profile")
+    real = c.client.badges
+
+    async def broken(steamid):
+        raise SteamError("坏了")
+
+    c.client.badges = broken
+    go(c, world, 1200)
+    c.client.badges = real
+    assert c.view(b, "profile") is False  # 试过三次就放弃，不会一直显示正在读取

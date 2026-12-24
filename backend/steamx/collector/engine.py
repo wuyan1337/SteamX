@@ -14,6 +14,7 @@ import time
 import zlib
 from collections import deque
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,6 +30,14 @@ SYNC_LAG = 2 * 3600  # Steam 上报时长可能延迟
 FRIEND_JOBS = ("library", "friends", "bans")
 API_JOBS = (*FRIEND_JOBS, "achievements", "badges", "groups", "screenshots", "artworks", "guides", "cs2", "wishlist", "look")
 COMMUNITY_JOBS = ("details", "comments", "reviews", "group_names", "aliases")
+# 好友的这些内容打开页面才读，按标签页分组
+VIEWS = {
+    "profile": ("badges", "cs2", "details", "aliases"),
+    "achievements": ("achievements",),
+    "items": ("groups", "wishlist", "look", "screenshots", "artworks", "guides", "comments", "reviews", "group_names"),
+}
+VIEW_TTL = 1800
+QUIET: ContextVar[bool] = ContextVar("quiet", default=False)  # 打开页面时读到的变化不知道何时发生，不写动态
 BAN_FIELDS = ("CommunityBanned", "VACBanned", "NumberOfVACBans", "NumberOfGameBans", "EconomyBan")
 
 # CS2 战绩里要看增量的累计值：Steam 的字段名 → 动态里的名字
@@ -76,6 +85,69 @@ class Collector:
     def add_target(self, steamid: str) -> None:
         with transaction(self.con):
             self._ensure_profile(steamid, "target")
+            self._backfill(steamid)
+
+    def _backfill(self, steamid: str) -> None:
+        """好友升为目标：打开页面时已读到的旧内容按真实时间补进动态。"""
+        if not self.con.execute("DELETE FROM views WHERE steamid = ?", (steamid,)).rowcount:
+            return
+        have = {(r["kind"], d.get("item") or (d.get("appid"), d.get("name"))) for r in self.con.execute(
+            "SELECT kind, data FROM events WHERE steamid = ?", (steamid,)) if (d := json.loads(r["data"])) is not None}
+        for a in self.con.execute("SELECT * FROM achievements WHERE steamid = ? AND unlocked_at > 0", (steamid,)).fetchall():
+            if ("achievement", (a["appid"], a["name"])) not in have:
+                self._event(steamid, "achievement", when=a["unlocked_at"], appid=a["appid"], name=a["name"],
+                            description=a["description"], unlocked_at=a["unlocked_at"], past=True)
+        for i in self.con.execute("SELECT * FROM items WHERE steamid = ? AND at > 0 AND removed_at IS NULL", (steamid,)).fetchall():
+            if (f"{i['kind']}_added", i["item_id"]) not in have:
+                self._event(steamid, f"{i['kind']}_added", when=i["at"], item=i["item_id"], past=True, **json.loads(i["data"]))
+
+    # ---- 打开好友页面时才读的内容 ----------------------------------------
+    def view(self, steamid: str, section: str) -> bool:
+        """排一次性任务，返回是否还在读。半小时内读过的不再读；目标本来就在持续采集。"""
+        now = self.clock()
+        p = self.con.execute("SELECT role, active, visibility FROM profiles WHERE steamid = ?", (steamid,)).fetchone()
+        if p is None or p["role"] == "target" or not p["active"] or p["visibility"] != 3 or not self.client.has_key:
+            return False
+        kinds = [k for k in VIEWS[section] if k in API_JOBS or (self.community and now >= self.community_paused_until)]
+        if self.calls_today() < self.cfg.soft_limit:
+            for kind in kinds:
+                if kind != "group_names":  # 读到群组后再排
+                    self._queue_view(steamid, kind)
+        waiting = {r[0] for r in self.con.execute("SELECT kind FROM jobs WHERE steamid = ?", (steamid,))}
+        return bool(waiting & set(kinds))
+
+    def _queue_view(self, steamid: str, kind: str) -> None:
+        now = self.clock()
+        if not self.con.execute("SELECT 1 FROM views WHERE steamid = ? AND kind = ? AND at > ?", (steamid, kind, now - VIEW_TTL)).fetchone():
+            self.con.execute("INSERT OR IGNORE INTO jobs (steamid, kind, due_at) VALUES (?, ?, ?)", (steamid, kind, now))
+
+    def _once(self, steamid: str, kind: str) -> bool:
+        """好友的一次性任务。重新查身份：读的过程中可能刚被设为目标。"""
+        return kind not in FRIEND_JOBS and self.con.execute(
+            "SELECT 1 FROM profiles WHERE steamid = ? AND role = 'friend'", (steamid,)).fetchone() is not None
+
+    def _finish(self, row: sqlite3.Row, calls: int) -> None:
+        steamid, kind = row["steamid"], row["kind"]
+        if not self._once(steamid, kind):
+            fresh = self.con.execute("SELECT * FROM profiles WHERE steamid = ?", (steamid,)).fetchone()
+            if fresh is not None:
+                self._reschedule(row, self._interval(kind, fresh, calls), 0)
+        elif (kind == "achievements" and self._achievements_due(steamid, 1)) or (kind == "group_names" and self._unnamed(steamid)):
+            self._reschedule(row, 0, 0)  # 一次读不完，排到后面接着读
+        else:
+            self._drop(steamid, kind)
+            if kind == "groups" and self.community and self._unnamed(steamid):
+                self._queue_view(steamid, "group_names")
+
+    def _failed(self, row: sqlite3.Row, delay: float) -> None:
+        if row["failures"] >= 2 and self._once(row["steamid"], row["kind"]):
+            self._drop(row["steamid"], row["kind"])
+        else:
+            self._reschedule(row, delay, row["failures"] + 1)
+
+    def _drop(self, steamid: str, kind: str) -> None:
+        self.con.execute("DELETE FROM jobs WHERE steamid = ? AND kind = ?", (steamid, kind))
+        self.con.execute("INSERT OR REPLACE INTO views VALUES (?, ?, ?)", (steamid, kind, self.clock()))
 
     def remove_target(self, steamid: str) -> None:
         """取消目标：仍是其他目标好友的降为好友，其余连同数据一起删除。"""
@@ -135,6 +207,8 @@ class Collector:
 
     def _event(self, steamid: str, kind: str, *, when: float | None = None, **data: Any) -> None:
         """when：Steam 给出的真实时间；没有就用发现的时间。"""
+        if QUIET.get():
+            return
         self.con.execute(
             "INSERT INTO events (steamid, kind, at, data) VALUES (?, ?, ?, ?)",
             (steamid, kind, when or self.clock(), json.dumps(data, ensure_ascii=False)),
@@ -244,6 +318,7 @@ class Collector:
         for kind, group in batches:
             if self.limited.get(kind, (0, 0))[0] > self.clock():
                 continue
+            quiet = QUIET.set(self._once(group[0]["steamid"], kind))
             try:
                 if kind == "bans":
                     await self._bans([r["steamid"] for r in group])
@@ -264,10 +339,12 @@ class Collector:
             except SteamError as exc:
                 log.warning("%s", exc)
                 for r in group:
-                    self._reschedule(r, min(3600, 60 * 2 ** r["failures"]), r["failures"] + 1)
+                    self._failed(r, min(3600, 60 * 2 ** r["failures"]))
             else:
                 for r in group:
-                    self._reschedule(r, self._interval(kind, r, calls), 0)
+                    self._finish(r, calls)
+            finally:
+                QUIET.reset(quiet)
             done += len(group)
         return done
 
@@ -484,17 +561,19 @@ class Collector:
                     if old is not None:
                         self._event(steamid, "bans", old=old, new=new)
 
-    async def _achievements(self, profile: sqlite3.Row) -> None:
-        """只查上次检查后时长有变化的游戏；首次逐步补齐全部历史。"""
-        steamid = profile["steamid"]
-        due = self.con.execute(
+    def _achievements_due(self, steamid: str, limit: int) -> list[sqlite3.Row]:
+        return self.con.execute(
             """SELECT p.appid, c.total AS checked FROM (
                  SELECT appid, MAX(at) AS at, MAX(last_played) AS played FROM playtime_log WHERE steamid = ? AND minutes > 0 GROUP BY appid
                ) p LEFT JOIN achievement_checks c ON c.steamid = ? AND c.appid = p.appid
-               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?) ORDER BY p.played DESC LIMIT 40""",
-            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400),
+               WHERE c.at IS NULL OR p.at > c.at OR (c.total = ? AND c.at < ?) ORDER BY p.played DESC LIMIT ?""",
+            (steamid, steamid, ACH_PRIVATE, self.clock() - 86400, limit),
         ).fetchall()
-        for row in due:
+
+    async def _achievements(self, profile: sqlite3.Row) -> None:
+        """只查上次检查后时长有变化的游戏；首次逐步补齐全部历史。"""
+        steamid = profile["steamid"]
+        for row in self._achievements_due(steamid, 40):
             appid = row["appid"]
             result = await self.client.achievements(steamid, appid)
             total = ACH_PRIVATE if result is None else len(result)
@@ -600,13 +679,14 @@ class Collector:
             return False
         row = self.con.execute(
             f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
-                WHERE j.due_at <= ? AND p.role = 'target' AND p.visibility = 3
-                  AND j.kind IN ({','.join('?' * len(COMMUNITY_JOBS))}) ORDER BY j.due_at LIMIT 1""",
+                WHERE j.due_at <= ? AND p.active AND p.visibility = 3
+                  AND j.kind IN ({','.join('?' * len(COMMUNITY_JOBS))}) ORDER BY p.role = 'target' DESC, j.due_at LIMIT 1""",
             (self.clock(), *COMMUNITY_JOBS),
         ).fetchone()
         if row is None:
             return False
         steamid, kind = row["steamid"], row["kind"]
+        quiet = QUIET.set(self._once(steamid, kind))
         try:
             if kind == "group_names":
                 await self._group_names(steamid)
@@ -628,9 +708,11 @@ class Collector:
             return False
         except CommunityError as exc:
             log.warning("%s：%s", kind, exc)
-            self._reschedule(row, min(6 * 3600, 600 * 2 ** row["failures"]), row["failures"] + 1)
+            self._failed(row, min(6 * 3600, 600 * 2 ** row["failures"]))
         else:
-            self._reschedule(row, self._interval(kind, row, 0), 0)
+            self._finish(row, 0)
+        finally:
+            QUIET.reset(quiet)
         return True
 
     def _save_details(self, profile: sqlite3.Row, new: dict[str, str]) -> None:
@@ -641,11 +723,13 @@ class Collector:
             self.con.execute("UPDATE profiles SET summary = ?, custom_url = ? WHERE steamid = ?",
                              (new["summary"], new["custom_url"], profile["steamid"]))
 
+    def _unnamed(self, steamid: str, limit: int = 1) -> list[sqlite3.Row]:
+        return self.con.execute(
+            "SELECT item_id FROM items WHERE steamid = ? AND kind = 'group' AND item_id NOT IN (SELECT gid FROM groups) LIMIT ?",
+            (steamid, limit)).fetchall()
+
     async def _group_names(self, steamid: str) -> None:
-        missing = self.con.execute(
-            "SELECT item_id FROM items WHERE steamid = ? AND kind = 'group' AND item_id NOT IN (SELECT gid FROM groups) LIMIT 30", (steamid,)
-        ).fetchall()
-        for row in missing:
+        for row in self._unnamed(steamid, 5 if QUIET.get() else 30):  # 好友的分小批，不让目标久等
             g = await self.community.group(row["item_id"])
             self.con.execute("INSERT OR REPLACE INTO groups VALUES (?, ?, ?, ?)", (row["item_id"], g["name"], g["url"], g["avatar"]))
 

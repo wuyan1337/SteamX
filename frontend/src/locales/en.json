@@ -290,6 +290,8 @@
     "还在用初始密码，建议改掉。": "You are still using the initial password. Please change it.",
     "还没有发现一起玩的记录。": "No shared play found yet.",
     "还没有好友数据": "No friend data yet",
+    "还在读取": "Still loading",
+    "这次没有读到。": "Could not load this time.",
     "还没有读到成就。": "No achievements loaded yet.",
     "还没有读到游戏。": "No games loaded yet.",
     "还没有采样数据，等一两分钟再看。": "No samples yet. Check back in a minute or two.",

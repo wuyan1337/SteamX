@@ -6,7 +6,7 @@
     import GameIcon from './GameIcon.vue';
     import LoadState from './LoadState.vue';
 
-    const props = defineProps({ steamid: { type: String, required: true } });
+    const props = defineProps({ steamid: { type: String, required: true }, count: { type: Number, default: 0 }, busy: Boolean });
     const PAGE = 200;
     const page = ref(1);
     const data = ref(null);
@@ -33,14 +33,15 @@
         top.value?.scrollIntoView({ block: 'start' });
     }
     watch(page, load, { immediate: true });
+    watch(() => props.count, load); // 好友的成就边读边出现
 </script>
 
 <template>
     <div ref="top" class="scroll-mt-4">
         <LoadState v-if="!data" :error="error" @retry="load" />
-        <p v-else-if="!data.total" class="text-muted-foreground py-6">{{ t('还没有读到成就。') }}</p>
+        <p v-else-if="!data.total" class="text-muted-foreground py-6">{{ busy ? t('正在读取，稍后就会出现。') : t('还没有读到成就。') }}</p>
         <template v-else>
-            <p class="text-muted-foreground my-3">{{ pages > 1 ? t('共 {n} 个，第 {a}–{b} 个', { n: data.total, a: (page - 1) * PAGE + 1, b: Math.min(page * PAGE, data.total) }) : t('共 {n} 个', { n: data.total }) }}</p>
+            <p class="text-muted-foreground my-3">{{ pages > 1 ? t('共 {n} 个，第 {a}–{b} 个', { n: data.total, a: (page - 1) * PAGE + 1, b: Math.min(page * PAGE, data.total) }) : t('共 {n} 个', { n: data.total }) }}<span v-if="busy" class="ml-2">{{ t('还在读取') }}</span></p>
             <ul :class="['divide-y transition-opacity', loading ? 'opacity-50' : '']">
                 <li v-for="a in data.items" :key="`${a.appid}-${a.api}`" class="flex items-center gap-3 py-2.5">
                     <GameIcon :appid="a.appid" :icon="a.icon" :name="a.game" />

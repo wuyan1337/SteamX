@@ -153,6 +153,12 @@ MIGRATIONS = [
     ) WITHOUT ROWID;
     """,
     "ALTER TABLE profiles ADD COLUMN cs2 TEXT;",
+    """
+    -- 打开好友页面时才读的内容，上次读完的时间
+    CREATE TABLE views (
+        steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, kind TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (steamid, kind)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 

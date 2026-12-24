@@ -15,7 +15,7 @@ from steamx.steam.community import (
     parse_details,
     parse_reviews,
 )
-from test_engine import A, go, kinds, make, past, world  # noqa: F401
+from test_engine import A, go, kinds, make, past, sid, world  # noqa: F401
 
 COMMENT = """<div class="commentthread_comment responsive_body_text" id="comment_{id}">
 <div class="commentthread_comment_author"><a class="hoverunderline commentthread_author_link" data-miniprofile="22202"><bdi>Bob</bdi></a>
@@ -101,3 +101,37 @@ def test_items_added_and_removed(world):  # noqa: F811
     assert kinds(c) == ["comment_added"]
     c._sync_items(A, "comment", Page([two], True))
     assert kinds(c) == ["comment_added", "comment_removed"]
+
+
+def test_opened_friend_community_pages(world):  # noqa: F811
+    c, b = make(world), sid(1)
+    c.community = community(lambda req: httpx.Response(500))
+    c.add_target(A)
+    world.friends = {A: [b]}
+    world.player(A)
+    world.player(b)
+    go(c, world, 120)
+    c.con.execute("DELETE FROM jobs WHERE steamid = ? AND kind IN ('details', 'comments', 'reviews', 'aliases', 'group_names')", (A,))
+
+    class Fake:
+        async def group(self, gid):
+            return {"name": f"组{gid}", "url": gid, "avatar": None}
+
+        async def comments(self, steamid):
+            return Page([Item("1", 5, {"author": "x", "text": "hi"})], True)
+
+        async def reviews(self, steamid):
+            return Page([], True)
+
+    async def groups(steamid):
+        return [str(i) for i in range(7)]
+
+    c.community, c.client.groups = Fake(), groups
+    assert c.view(b, "items")
+    go(c, world, 60)
+    for _ in range(6):
+        asyncio.run(c.run_community_job())
+    assert c.view(b, "items") is False
+    assert c.con.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 7  # 群组名分两批读完
+    assert c.con.execute("SELECT COUNT(*) FROM items WHERE steamid = ? AND kind = 'comment'", (b,)).fetchone()[0] == 1
+    assert c.con.execute("SELECT COUNT(*) FROM events WHERE steamid = ? AND kind = 'comment_added'", (b,)).fetchone()[0] == 0

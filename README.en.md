@@ -11,6 +11,7 @@ Records what a Steam user and their friends play, when, for how long, and who th
 - **Hidden play**: when someone appears offline but their playtime grows, SteamX estimates when and how long they played, and marks it as an estimate.
 - **Played with**: based on shared lobby, server, and start/stop times, rated “Very likely”, “Likely” or “Weak”.
 - **Friend graph**: see which friends know each other, and add notes and tags to people.
+- **Full friend profiles**: level, achievements, CS2, wishlist, screenshots and groups are loaded when you open a friend, and reused for half an hour.
 - **Stats**: daily playtime over 7, 30 or 90 days, most played games, comparison with friends.
 - **Other sites**: one-click links to CSRep, CSStats, Leetify, FACEIT Finder and more.
 

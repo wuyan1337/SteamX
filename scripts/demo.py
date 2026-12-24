@@ -10,7 +10,7 @@ from pathlib import Path
 import uvicorn
 from argon2 import PasswordHasher
 from steamx import db
-from steamx.collector.engine import Collector
+from steamx.collector.engine import VIEWS, Collector
 from steamx.config import Settings
 from steamx.steam.api import SteamClient
 from steamx.steam.community import Item, Page
@@ -124,6 +124,12 @@ c._sync_items(A, "review", Page([Item("105600", None, {"appid": 105600, "recomme
 c._sync_items(A, "wishlist", Page([Item(str(a), NOW - a * 100, {"appid": a}) for a in (413150, 252490, 1245620)], True))
 c._sync_items(A, "group", Page([Item("1", None, {}), Item("2", None, {})], True))
 con.execute("INSERT INTO groups VALUES ('1', '周末开黑小队', 'x', NULL)")
+# 一位打开过页面的好友，一位正在读的
+for n in range(5):
+    con.execute("INSERT INTO achievements VALUES (?, 105600, ?, ?, '一段说明文字', ?)", (sid(1), f"b{n}", f"好友成就 {n + 1}", int(NOW - n * 3 * D)))
+con.execute("UPDATE profiles SET level = 23 WHERE steamid = ?", (sid(1),))
+c._sync_items(sid(1), "wishlist", Page([Item("413150", NOW - 9 * D, {"appid": 413150})], True))
+con.executemany("INSERT INTO views VALUES (?, ?, ?)", [(sid(1), k, NOW + D) for kinds in VIEWS.values() for k in kinds])
 # 谁和谁互相认识
 for ring in ((1, 2, 3, 4), (5, 6, 7, 8), (10, 11, 3)):
     for x in ring:

@@ -1,7 +1,7 @@
 <script setup>
     import { t } from '@/lib/i18n';
     import { ExternalLink } from '@lucide/vue';
-    import { computed, onMounted, ref, watch } from 'vue';
+    import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
     import { useRouter } from 'vue-router';
     import Feed from '@/components/Feed.vue';
     import Achievements from '@/components/Achievements.vue';
@@ -37,10 +37,12 @@
     const tab = ref('events');
     const live = computed(() => store.everyone.find((p) => p.steamid === id));
     const isTarget = computed(() => profile.value?.role === 'target');
+    /** 好友的完整资料打开页面才读；已不在名单里的只看留下的记录。 */
+    const full = computed(() => isTarget.value || (profile.value?.active && profile.value.visibility === 3));
     const tabs = computed(() => [
         { value: 'events', label: t('动态') }, { value: 'timeline', label: t('时间线') }, { value: 'games', label: t('游戏') },
         { value: 'partners', label: t('和谁玩') }, ...(isTarget.value ? [] : [{ value: 'friends', label: t('好友') }]),
-        ...(isTarget.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }, ...(store.status?.leetify_key ? [{ value: 'teammates', label: t('CS 队友') }] : [])] : []), { value: 'items', label: t('社区') }] : []),
+        ...(full.value ? [{ value: 'achievements', label: t('成就') }, ...(profile.value.cs2 ? [{ value: 'cs2', label: 'CS2' }, ...(store.status?.leetify_key ? [{ value: 'teammates', label: t('CS 队友') }] : [])] : []), { value: 'items', label: t('社区') }] : []),
         { value: 'external', label: t('其他网站') }
     ].map((x) => ({ ...x, label: t(x.label) })));
 
@@ -71,10 +73,11 @@
     const named = computed(() => items('group').filter((g) => g.data.name));
     const none = (kind, text) => {
         if (profile.value.synced[kind]) return text;
-        const blocked = ['comment', 'review'].includes(kind) && store.status?.community_paused_until;
-        return blocked ? t('Steam 不让服务器读取这部分，点右边的链接直接看。') : t('正在读取，稍后就会出现。');
+        if (['comment', 'review'].includes(kind) && store.status?.community_paused_until) return t('Steam 不让服务器读取这部分，点右边的链接直接看。');
+        return isTarget.value || busy.value.items ? t('正在读取，稍后就会出现。') : t('这次没有读到。');
     };
 
+    const showAch = computed(() => isTarget.value || games.value?.some((g) => g.ach_total !== null));
     function achText(g) {
         if (g.ach_total > 0) return `${g.ach_done} / ${g.ach_total}`;
         return { 0: t('无'), [-1]: t('未公开') }[g.ach_total] ?? (g.minutes ? t('待读取') : '');
@@ -108,9 +111,35 @@
             failed.value = { ...failed.value, [name]: err.message };
         }
     }
-    watch(tab, (name) => ['partners', 'friends', 'items'].includes(name) && !lists.value[name] && loadList(name));
+    const busy = ref({});
+    let gone = false;
+    onUnmounted(() => (gone = true));
+    /** 让服务器读好友这一页的内容，读完之前每 4 秒取一次新的。 */
+    async function readOnDemand(section) {
+        if (isTarget.value || !full.value || busy.value[section]) return;
+        busy.value[section] = true;
+        try {
+            while (!gone) {
+                const { busy: more } = await api(`/profiles/${id}/load`, { method: 'POST', body: { section } });
+                Object.assign(profile.value, await api(`/profiles/${id}`));
+                if (section === 'items') await loadList('items');
+                if (!more) break;
+                await new Promise((done) => setTimeout(done, 4000));
+            }
+            if (section === 'achievements') games.value = await api(`/profiles/${id}/games`);
+        } catch (err) {
+            error.value = err.message;
+        } finally {
+            busy.value[section] = false;
+        }
+    }
+    watch(tab, (name) => {
+        if (['partners', 'friends', 'items'].includes(name) && !lists.value[name]) loadList(name);
+        if (['achievements', 'items'].includes(name)) readOnDemand(name);
+    });
     onMounted(() => guard(async () => {
         [profile.value, games.value] = await Promise.all([api(`/profiles/${id}`), api(`/profiles/${id}/games`)]);
+        readOnDemand('profile');
         await loadTimeline();
     }));
 </script>
@@ -152,13 +181,13 @@
             <template #games>
                 <p v-if="!games?.length" class="text-muted-foreground py-6">{{ profile.playtime_public === 0 ? t('对方没有公开游戏时长。') : t('还没有读到游戏。') }}</p>
                 <table v-else class="w-full">
-                    <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium" colspan="2">{{ t('游戏') }}</th><th class="hidden font-medium sm:table-cell">{{ t('最近游玩') }}</th><th v-if="isTarget" class="hidden text-right font-medium sm:table-cell">{{ t('成就') }}</th><th class="text-right font-medium">{{ t('总时长') }}</th></tr></thead>
+                    <thead class="text-muted-foreground text-left"><tr class="border-b"><th class="py-2 font-medium" colspan="2">{{ t('游戏') }}</th><th class="hidden font-medium sm:table-cell">{{ t('最近游玩') }}</th><th v-if="showAch" class="hidden text-right font-medium sm:table-cell">{{ t('成就') }}</th><th class="text-right font-medium">{{ t('总时长') }}</th></tr></thead>
                     <tbody>
                         <tr v-for="g in games" :key="g.appid" class="border-b last:border-b-0">
                             <td class="w-10 py-2"><GameIcon :appid="g.appid" :icon="g.icon" :name="g.name" /></td>
                             <td class="pr-2"><span class="break-words">{{ g.name ?? g.appid }}</span><span class="text-muted-foreground block text-xs sm:hidden">{{ g.last_played ? dateTime(g.last_played) : '' }}</span></td>
                             <td class="text-muted-foreground hidden sm:table-cell">{{ dateTime(g.last_played) }}</td>
-                            <td v-if="isTarget" class="hidden text-right sm:table-cell">{{ achText(g) }}</td>
+                            <td v-if="showAch" class="hidden text-right sm:table-cell">{{ achText(g) }}</td>
                             <td class="text-right whitespace-nowrap">{{ duration(g.minutes * 60) }}</td>
                         </tr>
                     </tbody>
@@ -198,7 +227,7 @@
                     </tbody>
                 </table>
             </template>
-            <template #achievements><Achievements :steamid="id" /></template>
+            <template #achievements><Achievements :steamid="id" :count="profile.achievements" :busy="busy.achievements" /></template>
             <template #cs2><Cs2 :steamid="id" /></template>
             <template #teammates><Cs2Teammates :steamid="id" /></template>
             <template #items>
@@ -216,7 +245,7 @@
                     </section>
                     <section>
                         <SectionTitle :href="`https://store.steampowered.com/wishlist/profiles/${id}/`">{{ t('愿望单') }} {{ wishes.length || '' }}</SectionTitle>
-                        <p v-if="!wishes.length" class="text-muted-foreground">{{ t('愿望单是空的，或者没有公开。') }}</p>
+                        <p v-if="!wishes.length" class="text-muted-foreground">{{ busy.items && !profile.synced.wishlist ? t('正在读取，稍后就会出现。') : t('愿望单是空的，或者没有公开。') }}</p>
                         <ul class="grid gap-x-6 sm:grid-cols-2">
                             <li v-for="w in wishes" :key="w.id" class="flex items-center gap-3 border-b py-2">
                                 <GameIcon :appid="w.data.appid" :icon="w.data.icon" :name="w.data.game" /><span class="min-w-0 flex-1 break-words">{{ w.data.game ?? w.data.appid }}</span><span class="text-muted-foreground">{{ w.at ? day(w.at) : '' }}</span>
@@ -249,7 +278,7 @@
                     </section>
                     <section>
                         <SectionTitle :href="`https://steamcommunity.com/profiles/${id}/groups/`">{{ t('群组') }} {{ profile.synced.group ? items('group').length : '' }}</SectionTitle>
-                        <p v-if="!named.length" class="text-muted-foreground">{{ profile.synced.group && !items('group').length ? t('没有公开群组。') : store.status?.community_paused_until ? t('Steam 不让服务器读取群组名称，点右边的链接直接看。') : t('正在读取，稍后就会出现。') }}</p>
+                        <p v-if="!named.length" class="text-muted-foreground">{{ profile.synced.group && !items('group').length ? t('没有公开群组。') : store.status?.community_paused_until ? t('Steam 不让服务器读取群组名称，点右边的链接直接看。') : isTarget || busy.items ? t('正在读取，稍后就会出现。') : t('这次没有读到。') }}</p>
                         <ul class="grid gap-x-6 sm:grid-cols-2">
                             <li v-for="g in named" :key="g.id" class="flex items-center gap-3 border-b py-2">
                                 <Person :person="{ name: g.data.name, avatar: g.data.avatar }" size="size-8" /><a :href="`https://steamcommunity.com/groups/${encodeURIComponent(g.data.url)}`" target="_blank" rel="noreferrer" class="min-w-0 break-words hover:underline">{{ g.data.name }}</a>
