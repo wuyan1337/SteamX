@@ -431,6 +431,7 @@ class Collector:
             self.con.execute("INSERT OR IGNORE INTO library_checks VALUES (?, ?)", (steamid, now))
             if grew:
                 self.con.execute("UPDATE profiles SET last_seen_active = ? WHERE steamid = ?", (now, steamid))
+            if grew or self._open_hidden(steamid):  # 没再涨也要看：到点没涨就是已经退出
                 self._record_hidden(steamid)
 
     def _sync_library(self, steamid: str, appids: list[int]) -> None:
@@ -507,7 +508,7 @@ class Collector:
         """时长在显示离线时增长：写入动态；同一段有了新依据就更新原来那条。"""
         now, used = self.clock(), set()
         for h in hidden_play(self.con, steamid, now - 2 * 86400, now):
-            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin, "online": h.online,
+            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin, "online": h.online, "open": h.open,
                     "unlock": h.end if h.evidence == {"achievement"} else None}
             for row in self.con.execute(
                 "SELECT id, data FROM events WHERE steamid = ? AND kind = 'hidden' ORDER BY id DESC LIMIT 20", (steamid,)
@@ -520,6 +521,14 @@ class Collector:
             else:
                 self._event(steamid, "hidden", **data)
                 used.add(self.con.execute("SELECT last_insert_rowid()").fetchone()[0])
+        for i in self._open_hidden(steamid):
+            if i not in used:
+                self.con.execute("UPDATE events SET data = json_set(data, '$.open', json('false')) WHERE id = ?", (i,))
+
+    def _open_hidden(self, steamid: str) -> list[int]:
+        """还写着“可能还在玩”的隐身动态。"""
+        return [r[0] for r in self.con.execute(
+            "SELECT id FROM events WHERE steamid = ? AND kind = 'hidden' AND json_extract(data, '$.open')", (steamid,))]
 
     def _playtime(self, steamid: str, appid: int, at: float, minutes: int, last_played: int | None) -> None:
         self.con.execute("INSERT OR REPLACE INTO playtime_log VALUES (?, ?, ?, ?, ?)", (steamid, appid, at, minutes, last_played))

@@ -61,6 +61,7 @@ class HiddenPlay:
     evidence: set[str] = field(default_factory=set)  # playtime | achievement | last_played
     margin: float | None = None  # start and end are off by at most this; None: rough placement
     online: bool = False  # the profile showed online without a game, not offline
+    open: bool = False  # no exit seen: `end` is only how far the playtime reaches
 
     @property
     def seconds(self) -> float:
@@ -83,6 +84,7 @@ class HiddenPlay:
             "strong": self.strong,
             "margin": self.margin,
             "online": self.online,
+            "open": self.open,
         }
 
 
@@ -433,7 +435,11 @@ def detect_hidden_play(
                 found.append(HiddenPlay(a, b, appid, names.get(appid), set(evidence)))
             session_end = max(b for _a, b in pieces) if pieces else None
 
-        for start, end, margin in _fit(growths):
+        fitted = _fit(growths)
+        # Only full steps so far and the next one is not overdue: probably still playing.
+        running = bool(fitted and growths[-1] and growths[-1][2] % TICK == 0 and rows[-1].state == 0
+                       and checks[-1] < fitted[-1][1] + fitted[-1][2] + TICK + FIT_ERROR)
+        for start, end, margin in fitted:
             pieces = subtract(clip(offline, start, end), claimed())
             if length(pieces) < MIN_HIDDEN:
                 continue
@@ -441,6 +447,7 @@ def detect_hidden_play(
             if any(start - margin - ROUNDING <= x <= end + margin + ROUNDING for x in fit_played):
                 evidence.add("last_played")
             found += [HiddenPlay(a, b, appid, names.get(appid), set(evidence), margin) for a, b in pieces]
+            found[-1].open = running and end == fitted[-1][1]
 
     # -- 2. achievements unlocked while appearing offline -------------------------------
     for ref, unlocked_at in sorted(unlocks, key=lambda x: x[1]):

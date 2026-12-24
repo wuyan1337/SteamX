@@ -92,6 +92,8 @@ for k in range(5):
     con.execute("INSERT INTO playtime_log VALUES (?, 438100, ?, ?, ?)", (A, START + (k0 + k) * 1800, 10000 + 30 * k, int(START + (k0 + k) * 1800 - 60)))
 events += [
     (A, "hidden", NOW - 1.5 * D, {"appid": 438100, "game": "VRChat", "start": NOW - 1.6 * D, "end": NOW - 1.5 * D, "strong": True}),
+    (sid(4), "hidden", NOW - 0.1 * H, {"appid": 413150, "game": "Stardew Valley", "start": NOW - 0.6 * H, "end": NOW - 0.1 * H, "strong": False,
+                                       "margin": 100, "open": True}),
     (A, "achievement", NOW - 2 * H, {"appid": 730, "name": "全新的开始", "description": "完成第一场比赛", "unlocked_at": NOW - 2 * H}),
     (A, "comment_added", NOW - 5 * H, {"item": "1", "author": "Kestrel", "text": "昨晚那把太离谱了\n下次再来"}),
     (A, "friend_added", NOW - 26 * H, {"friend": sid(3), "since": 0}),

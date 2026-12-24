@@ -27,7 +27,7 @@
         if (out.length && now - out.at(-1).end > GAP) out.push({ type: 'unknown', start: out.at(-1).end, end: now });
         return [
             ...out.filter((s) => s.type !== 'offline'),
-            ...hidden.map((h) => ({ type: 'hidden', start: h.start, end: h.end, online: h.online, appid: h.appid && String(h.appid), game: h.game ?? t('某个游戏') }))
+            ...hidden.map((h) => ({ type: 'hidden', start: h.start, end: h.end, online: h.online, open: h.open, appid: h.appid && String(h.appid), game: h.game ?? t('某个游戏') }))
         ];
     });
 
@@ -73,8 +73,8 @@
     }
     const NAMES = { online: '在线，没在玩游戏', unknown: '未监控' };
     const label = (s) => (NAMES[s.type] ? t(NAMES[s.type]) : s.type === 'hidden' ? t(s.online ? '{game}（没显示游戏，推断）' : '{game}（隐身，推断）', { game: s.game }) : s.game);
-    const length = (s) => (s.type === 'hidden' ? t('约 {d}', { d: duration(s.end - s.start) }) : duration(s.end - s.start));
-    const span = (s) => `${clock(s.start)}–${clock(s.end)} · ${length(s)}`;
+    const length = (s) => (s.open ? t('至少 {d}', { d: duration(s.end - s.start) }) : s.type === 'hidden' ? t('约 {d}', { d: duration(s.end - s.start) }) : duration(s.end - s.start));
+    const span = (s) => `${clock(s.start)}–${s.open ? t('可能还在玩') : clock(s.end)} · ${length(s)}`;
     const style = (s, row) => ({
         left: `${((s.from - row.day) / (row.end - row.day)) * 100}%`,
         width: `max(${((s.to - s.from) / (row.end - row.day)) * 100}%, 2px)`
@@ -144,7 +144,7 @@
                             <span v-if="s.type === 'hidden'" class="text-muted-foreground">{{ s.online ? t('没显示游戏，推断') : t('隐身，推断') }}</span>
                         </td>
                         <td class="whitespace-nowrap">{{ dayShort(s.start) }} {{ clock(s.start) }}</td>
-                        <td>{{ data.now - s.end < GAP ? t('进行中') : clock(s.end) }}</td>
+                        <td>{{ s.open ? t('可能还在玩') : s.type !== 'hidden' && data.now - s.end < GAP ? t('进行中') : clock(s.end) }}</td>
                         <td class="text-right whitespace-nowrap">{{ length(s) }}</td>
                     </tr>
                 </tbody>

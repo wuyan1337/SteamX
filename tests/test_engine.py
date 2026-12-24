@@ -588,3 +588,27 @@ def test_playtime_read_just_after_a_presence_sample_is_still_precise(world):
     asyncio.run(c.run_due_jobs(limit=1000))
     row = json.loads(c.con.execute("SELECT data FROM events WHERE kind = 'hidden'").fetchone()[0])
     assert row["margin"] is not None and row["margin"] <= 120 and row["end"] - row["start"] == 1800
+
+
+@pytest.mark.parametrize("extra", [16, 0])
+def test_hidden_session_has_no_end_until_an_exit_is_seen(world, extra):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    world.games[A] = {730: 100}
+    go(c, world, 4 * 3600)
+
+    def event():
+        rows = c.con.execute("SELECT data FROM events WHERE kind = 'hidden'").fetchall()
+        assert len(rows) == 1
+        return json.loads(rows[0][0])
+
+    world.games[A] = {730: 130}
+    go(c, world, 180)
+    assert event()["open"]
+    go(c, world, 720)
+    assert event()["open"]
+    world.games[A] = {730: 130 + extra}  # 零头：退出了；一直不涨：过了下一个 30 分钟也算退出
+    go(c, world, 180 if extra else 1800)
+    end = event()
+    assert not end["open"] and end["end"] - end["start"] == (30 + extra) * 60
