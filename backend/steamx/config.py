@@ -38,7 +38,7 @@ class Settings:
     target_cs2: float = 15 * MIN
     target_wishlist: float = HOUR
     target_look: float = 2 * HOUR
-    library_budget: int = 2400  # 每 4 小时最多读多少次好友时长；实测 Steam 在 2850 次左右开始拒绝
+    library_budget: int = 2200  # 每 4 小时最多读多少次时长；实测 Steam 在 2500 到 2850 次之间开始拒绝
     soft_limit: int = 80_000  # 超过后好友降频
     hard_limit: int = 95_000  # 超过后停止深度采集，只保留状态
 

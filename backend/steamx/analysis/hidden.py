@@ -15,6 +15,8 @@ The rules are conservative on purpose:
 * Visible play of the same game explains playtime first, including play that Steam reports
   up to `LAG` later. Time spent visibly online without a game also counts against hidden
   play, in case Steam simply did not show the game.
+* Steam gives the owner of the API key exact "last played" times: the launch, then the exit. When
+  they agree with the playtime, they are used as they are, also while visibly online (`_exact`).
 * A playtime increase is only used when the library check before it is known, so the window
   it covers is exact (library checks are recorded since schema v3).
 * Playtime that only shows up long after it was earned (Steam's offline mode syncing later)
@@ -58,6 +60,7 @@ class HiddenPlay:
     game: str | None
     evidence: set[str] = field(default_factory=set)  # playtime | achievement | last_played
     margin: float | None = None  # start and end are off by at most this; None: rough placement
+    online: bool = False  # the profile showed online without a game, not offline
 
     @property
     def seconds(self) -> float:
@@ -79,6 +82,7 @@ class HiddenPlay:
             "evidence": sorted(self.evidence),
             "strong": self.strong,
             "margin": self.margin,
+            "online": self.online,
         }
 
 
@@ -259,6 +263,26 @@ def _fit(growths: Iterable[tuple[float, float, float] | None]) -> list[tuple[flo
     return out
 
 
+def _exact(samples: Sequence[dict]) -> list[tuple[int, int, float, float]]:
+    """Sessions (launch sample, exit sample, start, end) whose "last played" times match the playtime."""
+    out: list[tuple[int, int, float, float]] = []
+    launch: int | None = None
+    for i in range(1, len(samples)):
+        prev, cur = samples[i - 1], samples[i]
+        moved = cur.get("last_played") and prev.get("last_played") and cur["last_played"] > prev["last_played"]
+        if cur["minutes"] == prev["minutes"]:
+            launch = i if moved else launch
+        elif launch is not None and moved:
+            start, end = float(samples[launch]["last_played"]), float(cur["last_played"])
+            if abs(end - start - (cur["minutes"] - samples[launch]["minutes"]) * 60) > FIT_ERROR:
+                launch = None
+                continue
+            if out and out[-1][0] == launch:
+                out.pop()
+            out.append((launch, i, start, end))
+    return out
+
+
 def detect_hidden_play(
     rows: Sequence[PresenceRow],
     playtime: Sequence[dict],
@@ -319,8 +343,22 @@ def detect_hidden_play(
         session_end: float | None = None  # end of the hidden block placed at the previous check
         growths: list[tuple[float, float, float] | None] = []  # growth earned entirely while offline
         fit_played: list[float] = []  # "last played" times that support those
-        for prev, cur in pairwise(samples):
+        exact: set[int] = set()
+        for first, last, start, end in _exact(samples):
+            exact.update(range(first + 1, last + 1))
+            pieces = subtract([(start, end)], seen)
+            if length(pieces) < MIN_HIDDEN or sum(length(clip(watched, a, b)) for a, b in pieces) < length(pieces) / 2:
+                continue  # it was visible, or nobody was watching
+            for a, b in pieces:
+                online = length(clip(online_idle, a, b)) > length(clip(offline, a, b))
+                found.append(HiddenPlay(a, b, appid, names.get(appid), {"playtime", "last_played"}, ROUNDING, online))
+        for n, (prev, cur) in enumerate(pairwise(samples), 1):
             t = float(cur["at"])
+            if n in exact:
+                pool.clear()
+                added_until, carry, session_end = max(added_until, t), 0.0, None
+                growths.append(None)
+                continue
             i = bisect_left(checks, t) - 1
             if i < 0 or checks[i] < float(prev["at"]) - 1:
                 # The window is unknown (data from before library checks were recorded).
@@ -365,9 +403,9 @@ def detect_hidden_play(
             slack = ROUNDING + (max(VISIBLE_SLACK, 0.1 * explained) if explained else 0.0)
             unexplained = delta - explained - slack
             unwatched = length(subtract([(lo, hi)], watched))
-            # Visibly online without a game between the two reads: Steam would have shown the
-            # game, so be careful (another device in offline mode, a missed status).
-            idle = length(clip(online_idle, t1, hi))
+            # Visibly online without a game while this was earned (Steam adds playtime up to 30
+            # minutes late): it was most likely played then, with the game not shown.
+            idle = length(clip(online_idle, min(t1, t - delta), hi))
             suspicious = unexplained - unwatched - idle + carried
             if suspicious < MIN_HIDDEN:
                 if unwatched <= 0 and idle <= 0:

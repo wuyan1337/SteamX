@@ -499,3 +499,39 @@ def test_view_skips_private_and_outsiders_and_gives_up(world):
     go(c, world, 1200)
     c.client.badges = real
     assert c.view(b, "profile") is False  # 试过三次就放弃，不会一直显示正在读取
+
+
+def test_presence_limit_retries_soon_and_only_the_missing(world):
+    c = make(world)
+    c.add_target(A)
+    world.player(A)
+    for i in range(1, 251):
+        c._ensure_profile(sid(i), "friend")
+        world.player(sid(i))
+    real, asked = c.client.summaries, []
+
+    async def flaky(ids):
+        asked.append(len(ids))
+        if len(asked) == 2:
+            raise RateLimited("GetPlayerSummaries", 60)
+        return await real(ids)
+
+    c.client.summaries = flaky
+    with pytest.raises(RateLimited) as exc:
+        asyncio.run(c.poll_presence())
+    c.presence_limited = 1
+    assert c.presence_wait(exc.value) == 15 and c.paused_until == 0
+    assert c.presence_wait(RateLimited("x", 120, True)) == 120
+    assert c.con.execute("SELECT COUNT(*) FROM presence_spans").fetchone()[0] == 100 and spans(c)  # 目标在第一批
+    world.now += 15
+    asyncio.run(c.poll_presence())
+    assert asked == [100, 100, 100, 51] and c.unpolled == [] and c.presence_limited == 0
+    assert c.con.execute("SELECT COUNT(*) FROM presence_spans").fetchone()[0] == 251
+
+
+def test_library_calls_survive_restart(world):
+    c = make(world)
+    c.add_target(A)  # 时长未公开，也要算次数
+    go(c, world, 60)
+    assert len(c.library_calls) == 1
+    assert len(Collector(c.con, c.client, c.cfg, c.clock).library_calls) == 1

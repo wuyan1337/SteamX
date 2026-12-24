@@ -21,7 +21,7 @@ from typing import Any
 from ..analysis.store import hidden_play
 from ..config import Settings
 from ..db import transaction
-from ..steam.api import InvalidKey, RateLimited, SteamClient, SteamError
+from ..steam.api import BATCH, InvalidKey, RateLimited, SteamClient, SteamError
 from ..steam.community import CommunityBlocked, CommunityClient, CommunityError, Item, Page
 
 log = logging.getLogger(__name__)
@@ -57,8 +57,11 @@ class Collector:
         self.community = community
         self.paused_until = 0.0
         self.limited: dict[str, tuple[float, int]] = {}  # 单项被限流：任务 → (恢复时间, 连续次数)
+        # 存库：重启后也要接着算次数
         self.library_calls = deque(r[0] for r in con.execute(
-            "SELECT at FROM library_checks WHERE at > ? ORDER BY at", (clock() - LIBRARY_WINDOW,)))
+            "SELECT at FROM library_calls WHERE at > ? ORDER BY at", (clock() - LIBRARY_WINDOW,)))
+        self.unpolled: list[str] = []  # 上一轮状态被限流时没读到的人
+        self.presence_limited = 0  # 状态连续被限流的次数
         # 存库：重启后也要等满，不能马上再去碰限制
         paused = con.execute("SELECT until FROM pauses WHERE source = 'community'").fetchone()
         self.community_paused_until = paused[0] if paused else 0.0
@@ -216,15 +219,19 @@ class Collector:
 
     # ---- 状态 ------------------------------------------------------------
     async def poll_presence(self) -> None:
-        ids = [r[0] for r in self.con.execute("SELECT steamid FROM profiles WHERE active")]
-        if not ids:
-            return
-        players = await self.client.summaries(ids)
-        self.last_poll, self.error = self.clock(), None
-        with transaction(self.con):
-            for steamid in ids:
-                if steamid in players:
-                    self._record_presence(steamid, players[steamid])
+        """一次 100 人，读到一批记一批；中途被限流时，下次先补没读到的。"""
+        ids = [r[0] for r in self.con.execute("SELECT steamid FROM profiles WHERE active ORDER BY role = 'target' DESC")]
+        missed = set(self.unpolled)
+        ids = [i for i in ids if i in missed] or ids
+        for n in range(0, len(ids), BATCH):
+            self.unpolled = ids[n:]
+            players = await self.client.summaries(ids[n:n + BATCH])
+            with transaction(self.con):
+                for steamid, player in players.items():
+                    self._record_presence(steamid, player)
+        self.unpolled, self.presence_limited = [], 0
+        if ids:
+            self.last_poll, self.error = self.clock(), None
 
     def _record_presence(self, steamid: str, p: dict[str, Any]) -> None:
         now = self.clock()
@@ -303,6 +310,7 @@ class Collector:
         now = self.clock()
         while self.library_calls and self.library_calls[0] <= now - LIBRARY_WINDOW:
             self.library_calls.popleft()
+        self.con.execute("DELETE FROM library_calls WHERE at <= ?", (now - LIBRARY_WINDOW,))
         kinds = [k for k in API_JOBS if self.limited.get(k, (0, 0))[0] <= now]
         rows = self.con.execute(
             f"""SELECT j.kind, j.failures, p.* FROM jobs j JOIN profiles p USING (steamid)
@@ -360,6 +368,7 @@ class Collector:
     async def _library(self, profile: sqlite3.Row) -> None:
         steamid = profile["steamid"]
         self.library_calls.append(self.clock())
+        self.con.execute("INSERT INTO library_calls VALUES (?)", (self.clock(),))
         games = await self.client.owned_games(steamid)
         now = self.clock()
         with transaction(self.con):
@@ -483,7 +492,7 @@ class Collector:
         """时长在显示离线时增长：写入动态；同一段有了新依据就更新原来那条。"""
         now, used = self.clock(), set()
         for h in hidden_play(self.con, steamid, now - 2 * 86400, now):
-            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin}
+            data = {"appid": h.appid, "game": h.game, "start": h.start, "end": h.end, "strong": h.strong, "margin": h.margin, "online": h.online}
             for row in self.con.execute(
                 "SELECT id, data FROM events WHERE steamid = ? AND kind = 'hidden' ORDER BY id DESC LIMIT 20", (steamid,)
             ).fetchall():
@@ -744,18 +753,23 @@ class Collector:
 
     async def _presence_loop(self) -> None:
         while True:
-            started = time.monotonic()
+            started, wait = time.monotonic(), self.cfg.presence_interval
             try:
-                if self.clock() >= self.paused_until:
-                    await self.poll_presence()
+                await self.poll_presence()
             except RateLimited as exc:
-                self.paused_until = self.clock() + max(60.0, exc.retry_after)
+                self.presence_limited += 1
+                wait = self.presence_wait(exc)
+                log.warning("%s，%.0f 秒后补读 %d 人", exc, wait, len(self.unpolled))
             except InvalidKey:
                 raise
             except SteamError as exc:
                 self.error = str(exc)
                 log.warning("%s", exc)
-            await self.idle(max(1.0, self.cfg.presence_interval - (time.monotonic() - started)))
+            await self.idle(max(1.0, wait - (time.monotonic() - started)))
+
+    def presence_wait(self, exc: RateLimited) -> float:
+        """状态断太久就接不上，所以先短等再试，连续被拒才放慢；Steam 指定了时间就照做。"""
+        return exc.retry_after if exc.told else min(300.0, 15.0 * 2 ** (self.presence_limited - 1))
 
     async def idle(self, seconds: float) -> None:
         with contextlib.suppress(TimeoutError):

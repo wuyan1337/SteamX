@@ -31,9 +31,9 @@ class InvalidKey(SteamError):
 
 
 class RateLimited(SteamError):
-    def __init__(self, message: str, retry_after: float) -> None:
+    def __init__(self, message: str, retry_after: float, told: bool = False) -> None:
         super().__init__(message)
-        self.retry_after = retry_after
+        self.retry_after, self.told = retry_after, told  # told：时间是 Steam 给的，不是默认值
 
 
 class PrivateData(SteamError):
@@ -96,11 +96,11 @@ class SteamClient:
                 return body
             if code == 429:
                 try:
-                    retry_after = max(1.0, float(resp.headers.get("Retry-After", "")))
+                    retry_after, told = max(1.0, float(resp.headers.get("Retry-After", ""))), True
                 except ValueError:
-                    retry_after = 60.0
+                    retry_after, told = 60.0, False
                 # 不在这里原地重试，交给调度器整体暂停
-                raise RateLimited(f"{method}: 被 Steam 限流", retry_after)
+                raise RateLimited(f"{method}: 被 Steam 限流", retry_after, told)
             if code in (401, 403):
                 if body is None:
                     raise InvalidKey("Steam 不接受这个 API Key，请检查是否填对")

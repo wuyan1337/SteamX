@@ -159,6 +159,11 @@ MIGRATIONS = [
         steamid TEXT NOT NULL REFERENCES profiles ON DELETE CASCADE, kind TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (steamid, kind)
     ) WITHOUT ROWID;
     """,
+    """
+    -- 最近 4 小时读时长的次数，未公开的也算
+    CREATE TABLE library_calls (at REAL NOT NULL);
+    INSERT INTO library_calls SELECT at FROM library_checks WHERE at > unixepoch() - 14400;
+    """,
 ]
 
 

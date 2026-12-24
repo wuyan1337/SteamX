@@ -136,3 +136,22 @@ def test_two_sessions_are_told_apart():
     for h, start, end in zip(found, (20, 137), (125, 195), strict=True):
         assert abs(h.start - at(start / 60)) <= 5 * 60 and abs(h.end - at(end / 60)) <= 5 * 60
         assert 30 * 60 <= h.margin <= 36 * 60
+
+
+def test_launch_and_exit_times_place_play_while_online():
+    # Real case: offline until 14:40, then online with no game shown; 29 minutes played 15:07-15:36.
+    m = 1 / 60
+    rows = [row(1, 0, 0, 14 + 40 * m), row(2, 1, 14 + 40 * m, 16)]
+    checks = [at(x) for x in (10, 13.85, *(15 + (11 + 5 * i) * m for i in range(6)))]
+    points = [(10, 1000, 2), (15 + 11 * m, 1000, 15 + 7 * m), (15 + 36 * m, 1029, 15 + 36 * m)]
+    playtime = [{"appid": CS2, "at": at(h), "minutes": n, "last_played": at(p)} for h, n, p in points]
+    found = detect_hidden_play(rows, playtime, checks)
+    assert [(h.start, h.end, h.online) for h in found] == [(at(15 + 7 * m), at(15 + 36 * m), True)]
+    # other accounts have no "last played": nothing is made up in the offline time before
+    assert detect_hidden_play(rows, [{**p, "last_played": None} for p in playtime], checks) == []
+    # the same session shown as playing is not hidden
+    shown = [*rows[:1], row(2, 1, 14 + 40 * m, 15 + 7 * m), row(3, 1, 15 + 7 * m, 15 + 36 * m, CS2), row(4, 1, 15 + 36 * m, 16)]
+    assert detect_hidden_play(shown, playtime, checks) == []
+    # offline all along: hidden, with exact times
+    found = detect_hidden_play([row(1, 0, 0, 16)], playtime, checks)
+    assert [(h.start, h.online) for h in found] == [(at(15 + 7 * m), False)]
