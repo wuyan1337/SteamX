@@ -7,8 +7,7 @@ import { lang, t } from './i18n';
 
 /** 每类动态固定一种颜色和图标，筛选按钮和列表用同一套。 */
 export const GROUPS = [
-    { label: '游戏', icon: Gamepad2, color: 'var(--series-6)', kinds: ['game', 'hidden'] },
-    { label: 'CS2 战绩', icon: Crosshair, color: 'var(--series-2)', kinds: ['cs2'] },
+    { label: '游戏', icon: Gamepad2, color: 'var(--series-6)', kinds: ['game', 'hidden', 'cs2'] },
     { label: '游戏库', icon: Library, color: 'var(--series-3)', kinds: ['game_added', 'game_removed', 'wishlist_added', 'wishlist_removed'] },
     { label: '上下线', icon: LogIn, color: 'var(--series-other)', kinds: ['online', 'offline'] },
     { label: '成就徽章', icon: Trophy, color: 'var(--series-4)', kinds: ['achievement', 'badge_added', 'level'] },
